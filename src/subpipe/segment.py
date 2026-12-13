@@ -110,6 +110,8 @@ WEAK_ENDINGS = {
     "لأن",
     "كي",
     "ما",
+    "هو",
+    "هي",
 }
 
 
@@ -152,8 +154,10 @@ def resegment(segments: list[Segment], rules: SegmentationRules) -> list[Segment
             break
         long_enough = duration >= rules.min_duration
         natural_end = (SENTENCE_END.search(token) or pause >= 0.7) and long_enough
-        clause_end = CLAUSE_END.search(token) and (
-            length >= rules.max_chars * 0.6 or duration >= rules.max_duration * 0.6
+        clause_end = (
+            CLAUSE_END.search(token)
+            and (length >= rules.max_chars * 0.6 or duration >= rules.max_duration * 0.6)
+            and not _rest_of_sentence_fits(words, i, current, rules)
         )
         if natural_end or clause_end:
             cut = True
@@ -193,6 +197,20 @@ def resegment(segments: list[Segment], rules: SegmentationRules) -> list[Segment
     return merged
 
 
+def _rest_of_sentence_fits(words, i, current, rules: SegmentationRules) -> bool:
+    """True when the words up to the next sentence end still fit in this unit, so a
+    short clause such as "garbage in, garbage out." is not split at its comma."""
+    start = current[0][0].start
+    length = len(" ".join(w.text.strip() for w, _ in current))
+    for word, _ in words[i + 1 :]:
+        length += 1 + len(word.text.strip())
+        if length > rules.max_chars or word.end - start > rules.max_duration:
+            return False
+        if SENTENCE_END.search(word.text.strip()):
+            return True
+    return False
+
+
 def _backtrack_to_clause(current, groups):
     """Close the group at the last clause boundary or weak-word-safe point; return
     the words that start the next group."""
@@ -225,10 +243,22 @@ def _break_score(left: str, right: str, rules: SegmentationRules) -> float:
         score += 20
     elif last.lower() in WEAK_ENDINGS:
         score -= 25
+    first = right.split()[0]
+    if first.lower() in WEAK_ENDINGS or _starts_with_particle(first):
+        score += 8  # break before a preposition or conjunction, not inside a phrase
     score -= abs(ll - rl) * 0.5  # prefer balanced lines
     if rl >= ll:
         score += 2  # slight preference for a bottom-heavy pyramid
     return score
+
+
+_PARTICLE_PREFIX = re.compile(r"^[وفبلك]\w{3,}$")
+
+
+def _starts_with_particle(word: str) -> bool:
+    """Arabic word carrying an attached preposition/conjunction (بـ، لـ، وـ، فـ، كـ):
+    a natural place to start a new line."""
+    return bool(_PARTICLE_PREFIX.match(word))
 
 
 def break_lines(text: str, rules: SegmentationRules) -> list[str]:

@@ -134,3 +134,19 @@ def test_check_rules_gap():
     a = Subtitle(index=1, start=0, end=2, lines=["x"], source_text="", segment_id=1)
     b = Subtitle(index=2, start=2.01, end=4, lines=["y"], source_text="", segment_id=2)
     assert Flag.GAP_TOO_SMALL in check_rules(a, b, R)
+
+
+def test_line_break_before_attached_preposition_not_inside_phrase():
+    lines = break_lines("والتعلّم العميق هو تعلّم آلي بشبكات عصبية عملاقة،", R)
+    assert lines == ["والتعلّم العميق هو تعلّم آلي", "بشبكات عصبية عملاقة،"]
+
+
+def test_resegment_keeps_short_clause_with_its_sentence_end():
+    text = (
+        "and it's a huge part of the real job, because garbage in, garbage out. "
+        "But computers don't understand houses."
+    )
+    seg = Segment(id=1, start=0, end=10, text="", words=words_from(text, 0, 0.25))
+    out = resegment([seg], R)
+    assert any(s.text.endswith("garbage in, garbage out.") for s in out)
+    assert not any(s.text.startswith("garbage out.") for s in out)
