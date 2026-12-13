@@ -7,6 +7,7 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
     "faster-whisper==1.2.1",
+    "av==18.1.1",  # faster-whisper 1.2.1 passes metadata_errors, removed in PyAV 19
     "srt==3.5.3",
     "typer==0.29.3",
     "pydantic==2.14.4",
