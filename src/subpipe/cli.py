@@ -107,5 +107,55 @@ def transcribe_cmd(
     )
 
 
+@app.command("evaluate")
+def evaluate_cmd(
+    hyp: Annotated[Path, typer.Argument(help="Arabic subtitles to score (output.ar.srt)")],
+    ref: Annotated[Path | None, typer.Option(help="Reference Arabic .srt")] = None,
+    hyp_source: Annotated[
+        Path | None, typer.Option(help="Pipeline transcript (source.en.srt) for ASR WER")
+    ] = None,
+    ref_source: Annotated[Path | None, typer.Option(help="Reference English .srt")] = None,
+    run_log: Annotated[
+        Path | None, typer.Option(help="run_log.json of the run (speed, cost, rules)")
+    ] = None,
+    offset: Annotated[
+        float, typer.Option(help="Where the clip starts in the reference, in seconds")
+    ] = 0.0,
+    until: Annotated[
+        float | None, typer.Option(help="Clip length in seconds (default: from run_log)")
+    ] = None,
+    label: Annotated[str | None, typer.Option(help="Name of this run in the table")] = None,
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Write results JSON here")] = None,
+) -> None:
+    """Score a run against reference subtitles. Prints JSON and a table row."""
+    from subpipe.evaluate import evaluate, markdown_table
+
+    hyp_dir = hyp.parent
+    if hyp_source is None and (hyp_dir / "source.en.srt").exists() and ref_source is not None:
+        hyp_source = hyp_dir / "source.en.srt"
+    if run_log is None and (hyp_dir / "run_log.json").exists():
+        run_log = hyp_dir / "run_log.json"
+    try:
+        result = evaluate(hyp, ref, hyp_source, ref_source, run_log, offset, until, label=label)
+    except (FileNotFoundError, ValueError) as exc:
+        _fail(exc)
+    path = out or hyp_dir / "eval.json"
+    path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    typer.echo(f"Wrote {path}")
+    typer.echo(markdown_table([result]))
+
+
+@app.command("results-table")
+def results_table_cmd(
+    results: Annotated[list[Path], typer.Argument(help="eval.json files, one per row")],
+) -> None:
+    """Print a Markdown table from eval.json files, for the README."""
+    from subpipe.evaluate import markdown_table
+
+    rows = [json.loads(p.read_text(encoding="utf-8")) for p in results]
+    typer.echo(markdown_table(rows))
+
+
 if __name__ == "__main__":
     app()
