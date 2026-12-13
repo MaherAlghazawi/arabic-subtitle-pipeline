@@ -1,0 +1,89 @@
+"""Command-line interface."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from subpipe.audio import AudioError
+from subpipe.config import Provider, Settings
+
+app = typer.Typer(add_completion=False, help="English-to-Arabic subtitle draft pipeline.")
+
+
+def _settings(**overrides) -> Settings:
+    return Settings(**{k: v for k, v in overrides.items() if v is not None})
+
+
+@app.callback()
+def main(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
+    logging.basicConfig(
+        level=logging.INFO if verbose else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+
+
+@app.command()
+def run(
+    video: Annotated[Path, typer.Argument(help="Input video or audio file")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="Output folder")] = Path("out"),
+    provider: Annotated[Provider | None, typer.Option(help="Translation provider")] = None,
+    model: Annotated[str | None, typer.Option(help="Override the provider's model")] = None,
+    whisper_model: Annotated[str | None, typer.Option(help="faster-whisper model size")] = None,
+    source_lang: Annotated[str | None, typer.Option(help="Spoken language code")] = None,
+    source_srt: Annotated[
+        Path | None, typer.Option(help="Skip speech-to-text and translate this .srt instead")
+    ] = None,
+) -> None:
+    """Video -> transcription -> translation -> output.ar.srt."""
+    from subpipe.pipeline import run as run_pipeline
+
+    settings = _settings(whisper_model=whisper_model, source_lang=source_lang)
+    chosen = provider or settings.provider
+    if model:
+        settings = settings.model_copy(update={f"{chosen}_model": model})
+    try:
+        result = run_pipeline(video, out, settings, chosen, source_srt=source_srt)
+    except AudioError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    summary = json.loads(result.log_path.read_text(encoding="utf-8"))
+    typer.echo(f"Wrote {result.srt_path}")
+    typer.echo(json.dumps(summary, indent=2, ensure_ascii=False))
+
+
+@app.command("transcribe")
+def transcribe_cmd(
+    video: Annotated[Path, typer.Argument(help="Input video or audio file")],
+    out: Annotated[Path, typer.Option("--out", "-o")] = Path("out"),
+    whisper_model: Annotated[str | None, typer.Option()] = None,
+    source_lang: Annotated[str | None, typer.Option()] = None,
+) -> None:
+    """Speech-to-text only (no translation, no API calls)."""
+    from subpipe.audio import probe_duration
+    from subpipe.pipeline import transcribe_video
+    from subpipe.srt_io import write_source_srt
+
+    settings = _settings(whisper_model=whisper_model, source_lang=source_lang)
+    try:
+        duration = probe_duration(video)
+        t0 = time.perf_counter()
+        segments, timings = transcribe_video(video, out, settings)
+        total = time.perf_counter() - t0
+    except AudioError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    path = write_source_srt(segments, out / f"source.{settings.source_lang}.srt")
+    typer.echo(f"Wrote {path} ({len(segments)} segments)")
+    typer.echo(
+        f"media {duration:.1f}s, processing {total:.1f}s, real-time factor {total / duration:.2f}"
+    )
+
+
+if __name__ == "__main__":
+    app()

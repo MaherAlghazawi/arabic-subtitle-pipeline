@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.cache/
+out/
+*.mp4
+*.mkv
+*.mov
+*.wav
+*.mp3
+models/
+.pytest_cache/
+.ruff_cache/
