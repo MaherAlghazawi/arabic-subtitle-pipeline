@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -41,16 +42,22 @@ class RunResult:
     media_duration: float | None = None
 
 
+def _noop(stage: str) -> None:
+    pass
+
+
 def transcribe_video(
-    video: Path, out_dir: Path, settings: Settings
+    video: Path, out_dir: Path, settings: Settings, on_stage: Callable[[str], None] = _noop
 ) -> tuple[list[Segment], dict[str, float], dict]:
     """Audio extraction, ASR and (optional) alignment."""
     timings: dict[str, float] = {}
+    on_stage("audio")
     info: dict = {"alignment": "disabled"}
     t0 = time.perf_counter()
     wav = extract_audio(video, out_dir / "audio.wav")
     timings["extract_audio"] = time.perf_counter() - t0
 
+    on_stage("transcribe")
     t0 = time.perf_counter()
     segments = transcribe(
         wav,
@@ -65,6 +72,7 @@ def transcribe_video(
     if settings.align and segments:
         from subpipe.align import AlignmentUnavailable, align_segments
 
+        on_stage("align")
         t0 = time.perf_counter()
         try:
             segments = align_segments(
@@ -146,18 +154,21 @@ def run(
     provider: Provider | None = None,
     *,
     source_srt: Path | None = None,
+    on_stage: Callable[[str], None] = _noop,
 ) -> RunResult:
-    """Run the full pipeline. With ``source_srt`` the ASR stage is skipped."""
+    """Run the full pipeline. With ``source_srt`` the ASR stage is skipped.
+    ``on_stage`` is called with audio, transcribe, align, translate and subtitles
+    as each stage starts."""
     from subpipe.privacy import network_guard
 
     if settings.local:
         provider = "ollama"
     guard = network_guard() if settings.local else nullcontext()
     with guard:
-        return _run(video, out_dir, settings, provider or settings.provider, source_srt)
+        return _run(video, out_dir, settings, provider or settings.provider, source_srt, on_stage)
 
 
-def _run(video, out_dir, settings, provider, source_srt) -> RunResult:
+def _run(video, out_dir, settings, provider, source_srt, on_stage=_noop) -> RunResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     rules = settings.rules()
     timings: dict[str, float] = {}
@@ -169,7 +180,7 @@ def _run(video, out_dir, settings, provider, source_srt) -> RunResult:
         segments = segments_from_srt(source_srt)
     else:
         media_duration = probe_duration(video)
-        segments, asr_timings, info = transcribe_video(video, out_dir, settings)
+        segments, asr_timings, info = transcribe_video(video, out_dir, settings, on_stage)
         timings.update(asr_timings)
         source_out = write_source_srt(segments, out_dir / f"source.{settings.source_lang}.srt")
 
@@ -181,10 +192,12 @@ def _run(video, out_dir, settings, provider, source_srt) -> RunResult:
 
     glossary = Glossary.load(settings.glossary) if settings.glossary else None
     translator = make_translator(settings, provider)
+    on_stage("translate")
     t0 = time.perf_counter()
     translated = translator.translate(segments)
     timings["translate"] = time.perf_counter() - t0
 
+    on_stage("subtitles")
     t0 = time.perf_counter()
     subs = build_subtitles(translated, rules, arabic_target=_is_arabic(settings.target_lang))
     flag_subtitles(subs, translated, settings, glossary)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -16,6 +17,27 @@ KNOWN_PRICES: dict[str, tuple[float, float]] = {
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
 }
+
+
+PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
+
+
+def load_provider_keys(env_file: Path | str = ".env") -> None:
+    """Copy provider API keys from .env into the environment, where the SDKs look
+    for them. A key already set in the environment wins."""
+    from dotenv import dotenv_values
+
+    path = Path(env_file)
+    if not path.is_file():
+        return
+    for key, value in dotenv_values(path).items():
+        if key in PROVIDER_KEYS and value and not os.environ.get(key):
+            os.environ[key] = value
+
+
+def has_key(provider: str) -> bool:
+    name = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}.get(provider)
+    return name is None or bool(os.environ.get(name))
 
 
 class Settings(BaseSettings):

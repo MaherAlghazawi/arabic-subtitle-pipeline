@@ -1,6 +1,6 @@
 [project]
 name = "subpipe"
-version = "0.4.0"
+version = "0.5.0"
 description = "English-to-Arabic subtitle draft pipeline: speech-to-text, context-aware LLM translation and a translator review report."
 readme = "README.md"
 license = { text = "MIT" }
@@ -22,10 +22,10 @@ all = ["openai==3.68.0", "anthropic==2.20.0", "ollama==0.6.5"]
 # Word-level alignment; pulls PyTorch (large download)
 align = ["whisperx==3.8.6"]
 # Web UI
-ui = ["gradio==6.17.3"]  # last release that accepts huggingface-hub<1, which whisperx needs
+ui = ["fastapi==0.168.0", "uvicorn==0.56.0", "python-multipart==0.0.34"]
 # Evaluation metrics
 eval = ["jiwer==4.0.0", "sacrebleu==2.6.0"]
-dev = ["pytest==9.2.0", "ruff==0.17.7"]
+dev = ["pytest==9.2.0", "ruff==0.17.7", "httpx==0.29.0"]
 
 [project.scripts]
 subpipe = "subpipe.cli:app"

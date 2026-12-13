@@ -79,17 +79,20 @@ def burn_preview(
     with tempfile.TemporaryDirectory() as tmp:
         # The subtitles filter parses its argument, so give it a plain relative
         # name in its working directory instead of escaping a Windows path.
-        Path(tmp, "subs.srt").write_text(
-            shifted_srt(read_srt(subtitles), start, duration), encoding="utf-8"
-        )
+        window = shifted_srt(read_srt(subtitles), start, duration)
+        Path(tmp, "subs.srt").write_text(window, encoding="utf-8")
         cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}"]
         if duration is not None:
             cmd += ["-t", f"{duration:.3f}"]
         cmd += [
             "-i",
             str(video.resolve()),
-            "-vf",
-            f"subtitles=subs.srt:charenc=UTF-8:force_style='{_force_style(font, font_size)}'",
+        ]
+        # FFmpeg cannot open an empty .srt, so a window without cues gets no filter.
+        if window.strip():
+            style = _force_style(font, font_size)
+            cmd += ["-vf", f"subtitles=subs.srt:charenc=UTF-8:force_style='{style}'"]
+        cmd += [
             "-c:v",
             "libx264",
             "-preset",

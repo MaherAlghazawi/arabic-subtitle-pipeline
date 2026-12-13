@@ -31,6 +31,9 @@ def main(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> N
         level=logging.INFO if verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",
     )
+    from subpipe.config import load_provider_keys
+
+    load_provider_keys()
 
 
 @app.command()
@@ -196,12 +199,11 @@ def ui_cmd(
 ) -> None:
     """Start the web UI (needs the ui extra)."""
     try:
-        import gradio  # noqa: F401
+        from subpipe.web.app import serve
     except ImportError as exc:
         _fail(RuntimeError(f'{exc}. Install it with: pip install -e ".[ui]"'))
-    from subpipe.ui import launch
-
-    launch(host, port)
+    typer.echo(f"Open http://{host}:{port} in your browser. Press Ctrl+C to stop.")
+    serve(host, port)
 
 
 if __name__ == "__main__":

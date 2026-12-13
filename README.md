@@ -51,10 +51,26 @@ pip install -e ".[all,ui]"
 subpipe ui            # http://127.0.0.1:7860
 ```
 
-Upload a video, pick the provider and Whisper model, optionally a glossary, and get the
-summary, the review table (riskiest lines first), the downloads and a preview. API keys
-come from the environment or `.env`, never from the page. The server listens on
-localhost only unless you pass `--host 0.0.0.0`, and Gradio usage analytics are off.
+A hand-built Arabic (right-to-left) page served by a small FastAPI app, with no UI
+framework and no external fonts or scripts. Pick a video, choose who translates, and the
+page shows each stage as it runs. When it finishes you get the summary, the review list
+(riskiest lines first, with the English source under each Arabic line and the reason it
+was flagged), a burned-in preview of any window, and the downloads.
+
+API keys come from the environment or `.env` and never reach the page, which only learns
+whether a key is present. Jobs run one at a time in a temporary folder. The server listens
+on localhost only unless you pass `--host 0.0.0.0`; it has no login, so do not expose it
+to a network you do not trust.
+
+The same JSON endpoints work without the page:
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/api/config` | Providers (with key present or not), Whisper models, subtitle rules |
+| POST | `/api/jobs` | Multipart upload: `video`, `provider`, `model`, `whisper_model`, `align`, `local`, `glossary` |
+| GET | `/api/jobs/{id}` | Status, current stage, summary, review rows, files |
+| POST | `/api/jobs/{id}/preview` | `{"start": 0, "duration": 60}` burns a preview window |
+| GET | `/api/jobs/{id}/files/{name}` | Download `output.ar.srt`, `source.en.srt`, the reports, the log or the preview |
 
 ## Docker
 

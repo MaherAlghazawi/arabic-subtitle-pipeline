@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مسودة الترجمة العربية</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="frame">
+    <div class="frame-inner">
+      <p class="app-name">مسودة الترجمة</p>
+      <p class="timecode" dir="ltr">00:00:01,000 --&gt; 00:00:04,500</p>
+      <div class="cue">
+        <h1>ترجمة عربية أولى لفيديوهاتك الإنجليزية</h1>
+        <p>تفرّغ الكلام، وتترجمه، وتضع أمامك الأسطر التي تحتاج مراجعة أولًا</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <form id="job-form" class="steps" novalidate>
+      <section class="step" aria-labelledby="s1">
+        <h2 id="s1"><span class="num">1</span>اختر الفيديو</h2>
+        <label class="drop" id="drop">
+          <input type="file" id="video" name="video"
+                 accept="video/*,audio/*,.mkv,.mov,.m4a,.flac" required>
+          <span class="drop-main" id="drop-main">اسحب الفيديو إلى هنا أو اختره من جهازك</span>
+          <span class="drop-sub" id="drop-sub">فيديو أو صوت بالإنجليزية: mp4، mkv، mov، mp3، wav</span>
+        </label>
+      </section>
+
+      <section class="step" aria-labelledby="s2">
+        <h2 id="s2"><span class="num">2</span>اختر من يترجم</h2>
+        <fieldset class="providers" id="providers">
+          <legend class="sr-only">مزوّد الترجمة</legend>
+        </fieldset>
+        <label class="field">
+          <span>النموذج</span>
+          <input type="text" id="model" name="model" dir="ltr" autocomplete="off">
+          <small id="model-hint">اتركه فارغًا لاستخدام النموذج الافتراضي.</small>
+        </label>
+      </section>
+
+      <section class="step" aria-labelledby="s3">
+        <h2 id="s3"><span class="num">3</span>اضبط التفاصيل إن أردت</h2>
+        <details class="more">
+          <summary>خيارات إضافية</summary>
+          <label class="field">
+            <span>دقة التفريغ (Whisper)</span>
+            <select id="whisper_model" name="whisper_model" dir="ltr"></select>
+            <small>النماذج الأكبر أدق وأبطأ. small مناسب لمعظم المقاطع.</small>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="align" name="align" checked>
+            <span>توقيت أدق للكلمات (WhisperX)<small id="align-hint">يبطئ التفريغ على المعالج.</small></span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="local" name="local">
+            <span>وضع الخصوصية<small>لا يخرج شيء من جهازك، والترجمة عبر Ollama.</small></span>
+          </label>
+          <label class="field">
+            <span>المسرد (اختياري)</span>
+            <input type="file" id="glossary" name="glossary" accept=".csv">
+            <small>ملف CSV بأعمدة source وtarget وnote لتثبيت ترجمة المصطلحات.</small>
+          </label>
+        </details>
+      </section>
+
+      <div class="submit">
+        <button type="submit" id="run">أنشئ الترجمة العربية</button>
+        <p class="form-error" id="form-error" role="alert" hidden></p>
+      </div>
+    </form>
+
+    <section class="results" aria-live="polite">
+      <div id="state-empty" class="state">
+        <p class="empty-title">ستظهر الترجمة هنا</p>
+        <p class="empty-text">اختر فيديو واضغط «أنشئ الترجمة العربية». مقطع من دقيقة يستغرق نحو دقيقة على المعالج.</p>
+      </div>
+
+      <div id="state-running" class="state" hidden>
+        <p class="running-title">جارٍ العمل على <bdi id="running-name"></bdi></p>
+        <ol class="stages" id="stages">
+          <li data-stage="audio">استخراج الصوت</li>
+          <li data-stage="transcribe">تحويل الكلام إلى نص</li>
+          <li data-stage="align">ضبط توقيت الكلمات</li>
+          <li data-stage="translate">الترجمة</li>
+          <li data-stage="subtitles">تقسيم الترجمة على الشاشة</li>
+        </ol>
+        <p class="elapsed">مرّ <span id="elapsed">0:00</span></p>
+      </div>
+
+      <div id="state-error" class="state" hidden>
+        <p class="error-title">لم تكتمل الترجمة</p>
+        <p class="error-text" id="error-text" dir="auto"></p>
+        <p class="empty-text">عدّل الخيارات وحاول مرة أخرى.</p>
+      </div>
+
+      <div id="state-done" hidden>
+        <dl class="stats" id="stats"></dl>
+        <div class="tabs" role="tablist" aria-label="النتائج">
+          <button role="tab" id="tab-review" aria-controls="panel-review" aria-selected="true">المراجعة</button>
+          <button role="tab" id="tab-preview" aria-controls="panel-preview" aria-selected="false" tabindex="-1">المعاينة</button>
+          <button role="tab" id="tab-files" aria-controls="panel-files" aria-selected="false" tabindex="-1">الملفات</button>
+        </div>
+
+        <div role="tabpanel" id="panel-review" aria-labelledby="tab-review">
+          <label class="check filter">
+            <input type="checkbox" id="only-flagged" checked>
+            <span>اعرض الأسطر التي تحتاج مراجعة فقط</span>
+          </label>
+          <ol class="review" id="review"></ol>
+        </div>
+
+        <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" hidden>
+          <div class="preview-controls">
+            <label class="field inline"><span>من الثانية</span>
+              <input type="number" id="pv-start" min="0" step="1" value="0" dir="ltr"></label>
+            <label class="field inline"><span>المدة بالثواني</span>
+              <input type="number" id="pv-duration" min="5" max="600" step="5" value="60" dir="ltr"></label>
+            <button type="button" id="pv-run" class="secondary">اعرض المعاينة</button>
+          </div>
+          <p class="hint" id="pv-status" role="status">تُحرق الترجمة على جزء من الفيديو لتراها كما سيراها المشاهد.</p>
+          <video id="pv-video" controls hidden></video>
+        </div>
+
+        <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" hidden>
+          <ul class="files" id="files"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>هذه مسودة لمترجم يراجعها، وليست ترجمة نهائية. مفاتيح الـ API تبقى في ملف ‎.env‎ على جهازك.</p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
