@@ -4,12 +4,15 @@ not a single official standard."""
 
 from __future__ import annotations
 
+import math
 import re
 
 from pydantic import BaseModel
 
 from subpipe.arabic import add_rlm, arabic_punctuation, visible_length
 from subpipe.models import Flag, Segment, Subtitle, TranslatedSegment, Word
+
+TIME_RESOLUTION = 0.001  # .srt timestamps have millisecond precision
 
 
 class SegmentationRules(BaseModel):
@@ -372,17 +375,30 @@ def build_subtitles(
 def _fix_timing(subs: list[Subtitle], rules: SegmentationRules) -> None:
     """Extend short subtitles toward the minimum duration and the reading speed
     they need, without overlapping the next one, then enforce the minimum gap."""
+    # .srt stores whole milliseconds: work in them so the written file obeys
+    # the same rules that were checked here.
+    for sub in subs:
+        sub.start = _ms(sub.start)
+        sub.end = _ms(sub.end)
     for i, sub in enumerate(subs):
         limit = subs[i + 1].start - rules.min_gap if i + 1 < len(subs) else float("inf")
         chars = sum(visible_length(line) for line in sub.lines)
         wanted = max(rules.min_duration, chars / rules.max_cps)
         wanted = min(wanted, rules.max_duration)
         if sub.duration < wanted:
-            sub.end = max(sub.end, min(sub.start + wanted, limit))
+            sub.end = _ms(max(sub.end, min(_ms_ceil(sub.start + wanted), _ms(limit))))
         if i + 1 < len(subs):
             nxt = subs[i + 1]
-            if nxt.start - sub.end < rules.min_gap:
-                sub.end = max(sub.start + 0.01, nxt.start - rules.min_gap)
+            if nxt.start - sub.end < rules.min_gap - 1e-9:
+                sub.end = _ms(max(sub.start + 0.01, nxt.start - rules.min_gap))
+
+
+def _ms(t: float) -> float:
+    return t if t == float("inf") else round(t, 3)
+
+
+def _ms_ceil(t: float) -> float:
+    return math.ceil(round(t * 1000, 6)) / 1000
 
 
 def check_rules(sub: Subtitle, nxt: Subtitle | None, rules: SegmentationRules) -> list[Flag]:
@@ -392,12 +408,13 @@ def check_rules(sub: Subtitle, nxt: Subtitle | None, rules: SegmentationRules) -
     if any(visible_length(line) > rules.max_chars_per_line for line in sub.lines):
         flags.append(Flag.LINE_TOO_LONG)
     chars = sum(visible_length(line) for line in sub.lines)
-    if sub.duration > 0 and chars / sub.duration > rules.max_cps + 1e-9:
+    # one millisecond of slack: .srt times cannot be more precise than that
+    if sub.duration > 0 and chars / (sub.duration + TIME_RESOLUTION) > rules.max_cps + 1e-9:
         flags.append(Flag.READING_SPEED)
-    if sub.duration < rules.min_duration - 1e-9:
+    if sub.duration < rules.min_duration - TIME_RESOLUTION / 2:
         flags.append(Flag.TOO_SHORT)
     if sub.duration > rules.max_duration + 1e-9:
         flags.append(Flag.TOO_LONG)
-    if nxt is not None and nxt.start - sub.end < rules.min_gap - 1e-9:
+    if nxt is not None and nxt.start - sub.end < rules.min_gap - TIME_RESOLUTION / 2:
         flags.append(Flag.GAP_TOO_SMALL)
     return flags

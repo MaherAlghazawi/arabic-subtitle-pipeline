@@ -150,3 +150,35 @@ def test_cli_evaluate_and_results_table(tmp_path):
     res = runner.invoke(app, ["results-table", str(run_dir / "eval.json")])
     assert res.exit_code == 0
     assert res.output.startswith("| Run |")
+
+
+def test_rule_flags_survive_the_round_trip_through_srt(tmp_path):
+    """The evaluator re-checks rules on the written file. Timing must be whole
+    milliseconds so that it agrees with what the pipeline flagged."""
+    from subpipe.models import RULE_FLAGS, Segment, TranslatedSegment
+    from subpipe.segment import build_subtitles
+    from subpipe.srt_io import write_subtitles
+
+    texts = [
+        "تمثّل مقدار الأحمر والأخضر والأزرق فيه.",
+        "والنصوص؟ سنصل إليها لاحقًا.",
+        "ثم احسب متوسطها جميعًا.",
+    ]
+    items = [
+        TranslatedSegment(
+            segment=Segment(
+                id=i, start=0.3217 + 2.0001 * i, end=0.3217 + 2.0001 * i + 1.1, text="x"
+            ),
+            translation=t,
+        )
+        for i, t in enumerate(texts)
+    ]
+    rules = SegmentationRules()
+    subs = build_subtitles(items, rules)
+    flagged = sum(1 for s in subs if any(f in RULE_FLAGS for f in s.flags))
+    path = write_subtitles(subs, tmp_path / "out.ar.srt")
+    from subpipe.evaluate import rule_compliance
+
+    result = rule_compliance(path, rules)
+    assert result["subtitles"] - round(result["rule_compliance_pct"] * len(subs) / 100) == flagged
+    assert all(round(s.end, 3) == s.end and round(s.start, 3) == s.start for s in subs)
