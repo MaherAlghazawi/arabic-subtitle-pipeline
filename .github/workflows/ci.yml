@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install package (no PyTorch: alignment is tested with a fake)
+        run: pip install -e ".[all,ui,eval,dev]"
+      - name: Lint
+        run: ruff check . && ruff format --check .
+      - name: Test (no network, no API keys)
+        env:
+          GRADIO_ANALYTICS_ENABLED: "False"
+        run: pytest -q
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build image
+        run: docker build -t subpipe .
+      - name: Smoke test
+        run: docker run --rm subpipe subpipe --help

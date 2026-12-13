@@ -157,5 +157,52 @@ def results_table_cmd(
     typer.echo(markdown_table(rows))
 
 
+@app.command("preview")
+def preview_cmd(
+    video: Annotated[Path, typer.Argument(help="The original video")],
+    subtitles: Annotated[Path, typer.Argument(help="Subtitles to burn in (output.ar.srt)")],
+    out: Annotated[Path, typer.Option("--out", "-o")] = Path("out/preview.mp4"),
+    start: Annotated[float, typer.Option(help="Start of the preview, in seconds")] = 0.0,
+    duration: Annotated[
+        float | None, typer.Option(help="Length in seconds (default 60; 0 = to the end)")
+    ] = 60.0,
+    font: Annotated[str | None, typer.Option(help="Font name for the subtitles")] = None,
+    font_size: Annotated[int | None, typer.Option(help="Font size")] = None,
+) -> None:
+    """Render a short .mp4 with the subtitles burned in, to check them by eye."""
+    from subpipe.preview import DEFAULT_FONT, DEFAULT_FONT_SIZE, burn_preview
+
+    try:
+        path = burn_preview(
+            video,
+            subtitles,
+            out,
+            start=start,
+            duration=duration or None,
+            font=font or DEFAULT_FONT,
+            font_size=font_size or DEFAULT_FONT_SIZE,
+        )
+    except (AudioError, FileNotFoundError, ValueError) as exc:
+        _fail(exc)
+    typer.echo(f"Wrote {path}")
+
+
+@app.command("ui")
+def ui_cmd(
+    host: Annotated[
+        str, typer.Option(help="Address to listen on; 0.0.0.0 exposes it to the network")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option()] = 7860,
+) -> None:
+    """Start the web UI (needs the ui extra)."""
+    try:
+        import gradio  # noqa: F401
+    except ImportError as exc:
+        _fail(RuntimeError(f'{exc}. Install it with: pip install -e ".[ui]"'))
+    from subpipe.ui import launch
+
+    launch(host, port)
+
+
 if __name__ == "__main__":
     app()

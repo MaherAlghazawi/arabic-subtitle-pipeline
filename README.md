@@ -1,6 +1,6 @@
 # Arabic Subtitle Pipeline
 
-> Work in progress: phases 1-3 done (pipeline, quality rules, evaluation). UI, Docker and CI come in phase 4.
+[![CI](https://github.com/MaherAlghazawi/arabic-subtitle-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/MaherAlghazawi/arabic-subtitle-pipeline/actions/workflows/ci.yml)
 
 Turns a video with English speech into a timed Arabic subtitle file (`.srt`) as **a first
 draft that saves a professional translator time**, not a replacement for the translator.
@@ -36,6 +36,36 @@ Outputs in `out/`:
 | `run_log.json` | Settings, timings, real-time factor, tokens, cost, flag counts |
 
 Options: `--glossary glossary.csv`, `--no-align`, `--no-rlm`, `--local`.
+
+Check the draft by eye with a burned-in preview (FFmpeg with libass renders Arabic
+right to left with joined letters):
+
+```bash
+subpipe preview clip.mp4 out/output.ar.srt -o out/preview.mp4 --start 0 --duration 60
+```
+
+## Web UI
+
+```bash
+pip install -e ".[all,ui]"
+subpipe ui            # http://127.0.0.1:7860
+```
+
+Upload a video, pick the provider and Whisper model, optionally a glossary, and get the
+summary, the review table (riskiest lines first), the downloads and a preview. API keys
+come from the environment or `.env`, never from the page. The server listens on
+localhost only unless you pass `--host 0.0.0.0`, and Gradio usage analytics are off.
+
+## Docker
+
+```bash
+docker build -t subpipe .
+docker run --rm -p 7860:7860 --env-file .env -v subpipe-models:/home/app/.cache subpipe
+```
+
+The image has FFmpeg and Noto fonts, runs as a non-root user and starts the web UI.
+Whisper models download into the `subpipe-models` volume on first use. Alignment is left
+out to keep the image small; add it with `--build-arg WITH_ALIGN=1` (pulls PyTorch).
 Word-level alignment needs `pip install -e ".[align]"` (pulls PyTorch); without it the
 pipeline uses faster-whisper word timestamps.
 
@@ -129,8 +159,13 @@ CPU when timing precision matters less.
 ## Tests
 
 ```bash
-pytest -q && ruff check src tests
+pip install -e ".[all,ui,eval,dev]"
+pytest -q && ruff check . && ruff format --check .
 ```
+
+The tests need FFmpeg but no network, no API key and no PyTorch: translation, speech
+recognition and alignment are replaced by fakes where needed. GitHub Actions runs them,
+plus a Docker build, on every push.
 
 ## License
 
