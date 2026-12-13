@@ -7,31 +7,42 @@ from pathlib import Path
 
 import srt
 
-from subpipe.models import Segment, TranslatedSegment
+from subpipe.models import Segment, Subtitle
 
 
-def to_subtitles(items: list[TranslatedSegment]) -> list[srt.Subtitle]:
-    return [
-        srt.Subtitle(
-            index=i,
-            start=timedelta(seconds=item.segment.start),
-            end=timedelta(seconds=item.segment.end),
-            content=item.translation,
-        )
-        for i, item in enumerate(items, start=1)
-    ]
+def _compose(items: list[srt.Subtitle]) -> str:
+    # reindex=False keeps our numbering; utf-8 without BOM suits most players
+    return srt.compose(items, reindex=False)
 
 
-def write_srt(items: list[TranslatedSegment], path: Path) -> Path:
+def write_subtitles(subs: list[Subtitle], path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # utf-8 without BOM; most players and editing tools read it correctly
-    path.write_text(srt.compose(to_subtitles(items)), encoding="utf-8")
+    items = [
+        srt.Subtitle(
+            index=s.index,
+            start=timedelta(seconds=s.start),
+            end=timedelta(seconds=s.end),
+            content=s.text,
+        )
+        for s in subs
+    ]
+    path.write_text(_compose(items), encoding="utf-8")
     return path
 
 
 def write_source_srt(segments: list[Segment], path: Path) -> Path:
-    items = [TranslatedSegment(segment=s, translation=s.text) for s in segments]
-    return write_srt(items, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    items = [
+        srt.Subtitle(
+            index=i,
+            start=timedelta(seconds=s.start),
+            end=timedelta(seconds=s.end),
+            content=s.text,
+        )
+        for i, s in enumerate(segments, start=1)
+    ]
+    path.write_text(_compose(items), encoding="utf-8")
+    return path
 
 
 def read_srt(path: Path) -> list[srt.Subtitle]:

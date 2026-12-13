@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from subpipe.config import Provider, Settings
+from subpipe.glossary import Glossary
 from subpipe.translate.base import MappingMismatch, TranslationError, Translator
 from subpipe.translate.cache import TranslationCache
 
@@ -11,6 +12,8 @@ __all__ = ["MappingMismatch", "TranslationError", "Translator", "make_translator
 
 def make_translator(settings: Settings, provider: Provider | None = None) -> Translator:
     provider = provider or settings.provider
+    if settings.local and provider != "ollama":
+        raise TranslationError("--local only allows the ollama provider.")
     model = settings.model_for(provider)
     common = dict(
         source_lang=_lang_name(settings.source_lang),
@@ -20,6 +23,8 @@ def make_translator(settings: Settings, provider: Provider | None = None) -> Tra
         max_retries=settings.max_retries,
         cache=TranslationCache(settings.cache_dir),
         price=settings.price_for(model),
+        glossary=Glossary.load(settings.glossary) if settings.glossary else None,
+        max_chars=settings.max_lines * settings.max_chars_per_line,
     )
     if provider == "anthropic":
         from subpipe.translate.anthropic_backend import AnthropicTranslator
@@ -30,6 +35,13 @@ def make_translator(settings: Settings, provider: Provider | None = None) -> Tra
 
         return OpenAITranslator(model, **common)
     if provider == "ollama":
+        from subpipe.privacy import is_local_url
+
+        if settings.local and not is_local_url(settings.ollama_host):
+            raise TranslationError(
+                f"--local needs a local Ollama server, but SUBPIPE_OLLAMA_HOST is "
+                f"{settings.ollama_host}"
+            )
         from subpipe.translate.ollama_backend import OllamaTranslator
 
         return OllamaTranslator(model, host=settings.ollama_host, **common)

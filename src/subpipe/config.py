@@ -41,9 +41,43 @@ class Settings(BaseSettings):
     max_retries: int = 3
 
     cache_dir: Path = Path(".cache")
+    glossary: Path | None = None
+
+    # Alignment (WhisperX, optional extra)
+    align: bool = True
+
+    # Privacy mode: no network except a local Ollama server
+    local: bool = False
+
+    # Confidence thresholds for the review report
+    min_avg_logprob: float = -0.8
+    max_no_speech_prob: float = 0.5
+    min_word_probability: float = 0.35
+
+    # Subtitle rules (common professional defaults, all configurable)
+    max_lines: int = 2
+    max_chars_per_line: int = 42
+    max_cps: float = 17.0
+    min_duration: float = 1.0
+    max_duration: float = 7.0
+    min_gap: float = 0.083
+    insert_rlm: bool = True
 
     price_input_per_m: float | None = None
     price_output_per_m: float | None = None
+
+    def rules(self):
+        from subpipe.segment import SegmentationRules
+
+        return SegmentationRules(
+            max_lines=self.max_lines,
+            max_chars_per_line=self.max_chars_per_line,
+            max_cps=self.max_cps,
+            min_duration=self.min_duration,
+            max_duration=self.max_duration,
+            min_gap=self.min_gap,
+            insert_rlm=self.insert_rlm,
+        )
 
     def model_for(self, provider: Provider) -> str:
         return {

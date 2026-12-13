@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
+from subpipe.glossary import Glossary
 from subpipe.models import Segment, TokenUsage, TranslatedSegment
 from subpipe.translate.cache import TranslationCache
 from subpipe.translate.prompt import system_prompt, user_prompt
@@ -60,6 +61,8 @@ class Translator(ABC):
         max_retries: int = 3,
         cache: TranslationCache | None = None,
         price: tuple[float, float] | None = None,
+        glossary: Glossary | None = None,
+        max_chars: int = 84,
     ) -> None:
         if not model:
             raise TranslationError(f"No model configured for provider '{self.provider}'.")
@@ -71,6 +74,8 @@ class Translator(ABC):
         self.max_retries = max_retries
         self.cache = cache
         self.price = price
+        self.glossary = glossary or Glossary()
+        self.max_chars = max_chars
         self.stats = TranslationStats()
 
     @abstractmethod
@@ -78,7 +83,7 @@ class Translator(ABC):
         """Send one request and return the parsed batch plus token usage."""
 
     def translate(self, segments: list[Segment]) -> list[TranslatedSegment]:
-        system = system_prompt(self.source_lang, self.target_lang)
+        system = system_prompt(self.source_lang, self.target_lang, self.max_chars)
         out: list[TranslatedSegment] = []
         for start in range(0, len(segments), self.batch_size):
             batch = segments[start : start + self.batch_size]
@@ -105,7 +110,8 @@ class Translator(ABC):
         before: list[Segment],
         after: list[Segment],
     ) -> TranslationBatch:
-        user = user_prompt(batch, before, after)
+        terms = self.glossary.matching([s.text for s in [*before, *batch, *after]])
+        user = user_prompt(batch, before, after, terms)
         key = TranslationCache.key(self.provider, self.model, system, user)
         if self.cache is not None:
             cached = self.cache.get(key)

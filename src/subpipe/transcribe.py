@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from subpipe.models import Segment
+from subpipe.models import Segment, Word
 
 
 def transcribe(
@@ -35,6 +35,7 @@ def transcribe(
         vad_filter=True,
         beam_size=5,
         condition_on_previous_text=False,
+        word_timestamps=True,
     )
     segments: list[Segment] = []
     for raw in raw_segments:  # generator: transcription runs while iterating
@@ -49,6 +50,11 @@ def transcribe(
                 text=text,
                 avg_logprob=raw.avg_logprob,
                 no_speech_prob=raw.no_speech_prob,
+                words=[
+                    Word(text=w.word.strip(), start=w.start, end=w.end, probability=w.probability)
+                    for w in (raw.words or [])
+                    if w.word.strip()
+                ],
             )
         )
     return segments
