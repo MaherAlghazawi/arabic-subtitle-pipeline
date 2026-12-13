@@ -173,5 +173,7 @@ def build_app():
     return app
 
 
-def launch(host: str = "127.0.0.1", port: int = 7860) -> None:
-    build_app().launch(server_name=host, server_port=port, footer_links=[])
+def launch(host: str = "127.0.0.1", port: int = 7860, **kwargs):
+    app = build_app()
+    app.launch(server_name=host, server_port=port, footer_links=[], **kwargs)
+    return app

@@ -79,3 +79,22 @@ def test_ui_builds():
     from subpipe.ui import build_app
 
     assert build_app() is not None
+
+
+def test_ui_launches_on_localhost():
+    pytest.importorskip("gradio")
+    import socket
+    import urllib.request
+
+    from subpipe.ui import launch
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    app = launch(port=port, prevent_thread_lock=True, quiet=True)
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{port}/", timeout=10) as r:
+            assert r.status == 200
+    finally:
+        app.close()

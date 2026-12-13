@@ -22,7 +22,7 @@ all = ["openai==3.68.0", "anthropic==2.20.0", "ollama==0.6.5"]
 # Word-level alignment; pulls PyTorch (large download)
 align = ["whisperx==3.8.6"]
 # Web UI
-ui = ["gradio==6.33.0"]
+ui = ["gradio==6.17.3"]  # last release that accepts huggingface-hub<1, which whisperx needs
 # Evaluation metrics
 eval = ["jiwer==4.0.0", "sacrebleu==2.6.0"]
 dev = ["pytest==9.2.0", "ruff==0.17.7"]

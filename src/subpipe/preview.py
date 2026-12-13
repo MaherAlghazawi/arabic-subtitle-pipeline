@@ -19,7 +19,7 @@ from subpipe.audio import AudioError, has_audio_stream, probe_duration
 from subpipe.srt_io import read_srt
 
 DEFAULT_FONT = "Arial"  # has Arabic glyphs on Windows; libass falls back to another font elsewhere
-DEFAULT_FONT_SIZE = 22
+DEFAULT_FONT_SIZE = 24
 
 
 def shifted_srt(items: list[srt.Subtitle], start: float, duration: float | None) -> str:
@@ -43,10 +43,12 @@ def shifted_srt(items: list[srt.Subtitle], start: float, duration: float | None)
 
 
 def _force_style(font: str, font_size: int) -> str:
-    # BorderStyle=1 with an outline and shadow keeps text readable on any picture.
+    # BorderStyle=3 draws a box in OutlineColour behind each line; alpha 0x60 keeps
+    # it see-through, so text stays readable over on-screen titles and busy frames.
     return (
         f"FontName={font},FontSize={font_size},PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=24,"
+        "OutlineColour=&H60000000,BackColour=&H60000000,BorderStyle=3,Outline=1,"
+        "Shadow=0,MarginV=20,"
         # Encoding=-1 makes libass pick the base direction from the text (RTL for Arabic)
         "Encoding=-1"
     )
