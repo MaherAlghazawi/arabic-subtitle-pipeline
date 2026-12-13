@@ -12,3 +12,5 @@ out/
 models/
 .pytest_cache/
 .ruff_cache/
+out-eval/
+refs/
