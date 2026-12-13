@@ -1,6 +1,6 @@
 # Arabic Subtitle Pipeline
 
-> Work in progress: phases 1-2 done. The full README, with evaluation results, comes in phase 4.
+> Work in progress: phases 1-3 done (pipeline, quality rules, evaluation). UI, Docker and CI come in phase 4.
 
 Turns a video with English speech into a timed Arabic subtitle file (`.srt`) as **a first
 draft that saves a professional translator time**, not a replacement for the translator.
@@ -68,6 +68,63 @@ without `--local` (or download the models) so they are cached first.
 
 Every batch is sent with surrounding segments as read-only context. The response must
 return exactly the requested ids in order; otherwise the batch is retried.
+
+## Evaluation
+
+```bash
+pip install -e ".[eval]"
+subpipe evaluate out/output.ar.srt --ref ref.ar.srt \
+    --ref-source ref.en.srt --offset 0 --label "my run"   # writes out/eval.json
+subpipe results-table out1/eval.json out2/eval.json       # Markdown table for this README
+```
+
+| Metric | How it is computed |
+|---|---|
+| ASR WER | `jiwer`, transcript vs reference English, document level, lower-cased, punctuation removed |
+| Arabic WER | `jiwer`, draft vs reference Arabic, document level, after Arabic normalization (diacritics, alef forms, ى/ي, ة/ه, punctuation). Crude: a correct paraphrase counts as errors |
+| BLEU, chrF | `sacrebleu` 2.6.0 (signatures saved in `eval.json`), both sides normalized. Each draft subtitle is paired with the reference subtitle it overlaps most in time, so the two files need not share segmentation; reference lines with no draft count as empty |
+| Rule compliance | Share of draft subtitles that break no rule (lines, chars per line, reading speed, duration, gap), with 1 ms of slack for `.srt` precision |
+| Real-time factor, cost / media minute | From the run's `run_log.json`. Cost is tokens × the list price in `config.py`, not a billed amount |
+
+Missing inputs give `n/a`, never an estimate.
+
+### Results
+
+Every number below was produced by `subpipe evaluate` / `results-table` on one run each.
+
+**Test set:** a 3-minute excerpt (180 s, 53 transcript segments) from an English video
+explaining machine-learning basics. Its license is unknown, so
+neither the video nor any reference text is in this repository; only the scores are.
+**Hardware:** Intel Core i5-8500T (6 cores), no GPU; Whisper `small` on CPU, WhisperX
+alignment on. Glossary: `glossary.example.csv`.
+
+| Run | Translation model | Alignment | Media (s) | ASR WER | Arabic WER | BLEU | chrF | Rule compliance % | Real-time factor | Cost / media min (USD) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Opus 5.5 | claude-opus-5-5 | whisperx (0 of 53 segments fell back) | 180 | n/a | 0.1652 | 66.66 | 79.29 | 78.3 | 0.667 | 0.0305 |
+| Haiku 5.5 | claude-haiku-5-5 | whisperx (0 of 53 segments fell back) | 180 | n/a | 0.3597 | 43.55 | 68.77 | 72.1 | 0.656 | 0.0008 |
+
+**Read these with care:**
+
+- **The Arabic reference was not made by a human translator.** It was drafted and then
+  corrected by Claude (the same model family as both systems tested) and has not been
+  reviewed by a person. Opus reuses some of the reference's exact phrasings, so the
+  scores are indicative only and probably overstate Opus's lead over Haiku. A reference
+  from an independent human translator is needed for a fair comparison.
+- **ASR WER is not reported.** No independent human transcript exists for this video; the
+  only English reference available was the Whisper transcript itself with four small
+  corrections, and scoring Whisper against its own output would mean nothing.
+- **One run per model on 180 s of one video.** No variance is measured.
+- The violations left are mostly reading speed (Opus 12 of 60 subtitles, Haiku 17 of 61):
+  dense narration that cannot be shown at 17 characters per second without cutting
+  content. They are flagged for the reviewer rather than shortened automatically.
+- Problems a reviewer would catch in the Haiku draft: the formula rendered in Arabic
+  letters (ص = و × س + ب) while later lines keep W and B, "ChatGPT" transliterated,
+  and English terms added in parentheses.
+
+Speech-to-text alone on the same excerpt (`subpipe transcribe`, models cached): 106.2 s
+with WhisperX alignment (real-time factor 0.59), 64.7 s without (0.36). In an earlier one-minute test,
+alignment shifted segment starts by 20-140 ms and did not change the text, so `--no-align` is the faster choice on a
+CPU when timing precision matters less.
 
 ## Tests
 
