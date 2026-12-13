@@ -108,6 +108,19 @@ def review_rows(subs) -> list[dict]:
     ]
 
 
+def ollama_running(host: str, timeout: float = 0.5) -> bool:
+    """True when an Ollama server answers at host. Ollama needs no key, so this is
+    what "ready" means for it."""
+    import urllib.request
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(host.rstrip("/") + "/api/tags", timeout=timeout) as r:
+            return r.status == 200
+    except (OSError, ValueError):
+        return False
+
+
 class PreviewRequest(BaseModel):
     start: float = Field(0.0, ge=0)
     duration: float = Field(60.0, gt=0, le=600)
@@ -155,7 +168,7 @@ def create_app(work_root: Path | None = None) -> FastAPI:
                 {
                     "id": p,
                     "model": s.model_for(p) if p != "openai" else s.openai_model,
-                    "ready": has_key(p),
+                    "ready": ollama_running(s.ollama_host) if p == "ollama" else has_key(p),
                 }
                 for p in PROVIDERS
             ],

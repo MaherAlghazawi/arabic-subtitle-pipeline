@@ -112,7 +112,7 @@ function buildProviders() {
     });
     const status = p.ready
       ? el("span", { class: "ready" }, p.id === "ollama" ? "محلي" : "المفتاح موجود")
-      : el("span", { class: "missing" }, "لا يوجد مفتاح");
+      : el("span", { class: "missing" }, p.id === "ollama" ? "غير مشغّل" : "لا يوجد مفتاح");
     const row = el(
       "label",
       { class: "provider" + (p.ready ? "" : " off") },

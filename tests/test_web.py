@@ -39,7 +39,8 @@ def test_page_and_assets_are_served(client):
         assert client.get(asset).status_code == 200
 
 
-def test_config_reports_keys_without_values(client):
+def test_config_reports_keys_without_values(client, monkeypatch):
+    monkeypatch.setattr("subpipe.web.app.ollama_running", lambda host: True)
     data = client.get("/api/config").json()
     ready = {p["id"]: p["ready"] for p in data["providers"]}
     assert ready == {"anthropic": True, "openai": False, "ollama": True}
@@ -140,3 +141,9 @@ def test_load_provider_keys_fills_only_missing(tmp_path, monkeypatch):
     assert os.environ["OPENAI_API_KEY"] == "from-env"
     assert "OTHER" not in os.environ
     assert has_key("anthropic") and has_key("ollama")
+
+
+def test_ollama_not_ready_when_nothing_listens():
+    from subpipe.web.app import ollama_running
+
+    assert ollama_running("http://127.0.0.1:9", timeout=0.2) is False
