@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -121,6 +121,28 @@ def ollama_running(host: str, timeout: float = 0.5) -> bool:
         return False
 
 
+MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
+}
+
+
+def srt_to_vtt(text: str) -> str:
+    """WebVTT for the page's player: same cues, a header, and dots in the times."""
+    import re
+
+    body = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", text.replace("\r\n", "\n"))
+    return "WEBVTT\n\n" + body.lstrip("\ufeff")
+
+
 class PreviewRequest(BaseModel):
     start: float = Field(0.0, ge=0)
     duration: float = Field(60.0, gt=0, le=600)
@@ -134,6 +156,12 @@ def create_app(work_root: Path | None = None) -> FastAPI:
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="subpipe-job")
 
     app = FastAPI(title="Arabic subtitle draft", docs_url=None, redoc_url=None)
+
+    @app.get("/api/meta")
+    def meta() -> dict:
+        from subpipe import __version__
+
+        return {"version": __version__}
 
     def run(job: Job, settings: Settings, provider: str) -> None:
         from subpipe.pipeline import run as run_pipeline
@@ -263,6 +291,27 @@ def create_app(work_root: Path | None = None) -> FastAPI:
             media_type=DOWNLOADS[name],
             filename=filename,
             content_disposition_type="inline" if name == "preview.mp4" else "attachment",
+        )
+
+    @app.get("/api/jobs/{job_id}/media")
+    def media(job_id: str) -> FileResponse:
+        job = get_job(job_id)
+        return FileResponse(
+            job.video,
+            media_type=MEDIA_TYPES.get(job.video.suffix.lower(), "application/octet-stream"),
+            content_disposition_type="inline",
+        )
+
+    @app.get("/api/jobs/{job_id}/subtitles.vtt")
+    def subtitles_vtt(job_id: str) -> Response:
+        job = get_job(job_id)
+        path = job.dir / "output.ar.srt"
+        if not path.exists():
+            raise HTTPException(404, "الترجمة غير جاهزة بعد.")
+        return Response(
+            srt_to_vtt(path.read_text(encoding="utf-8")),
+            media_type="text/vtt; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/")

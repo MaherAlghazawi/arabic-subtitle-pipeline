@@ -3,138 +3,173 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>مسودة الترجمة العربية</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2312213a'/%3E%3Crect x='7' y='17' width='18' height='3' rx='1.5' fill='%23f2c230'/%3E%3Crect x='10' y='22' width='12' height='3' rx='1.5' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preload" href="/static/fonts/plex-arabic-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
-  <header class="frame">
-    <div class="frame-inner">
-      <p class="app-name">مسودة الترجمة</p>
-      <p class="timecode" dir="ltr">00:00:01,000 --&gt; 00:00:04,500</p>
-      <div class="cue">
-        <h1>ترجمة عربية أولى لفيديوهاتك الإنجليزية</h1>
-        <p>تفرّغ الكلام، وتترجمه، وتضع أمامك الأسطر التي تحتاج مراجعة أولًا</p>
-      </div>
+<body data-view="setup">
+  <header class="bar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="currentColor"/>
+        <rect x="7" y="17" width="18" height="3" rx="1.5" fill="#f2c230"/>
+        <rect x="10" y="22" width="12" height="3" rx="1.5" fill="#fff"/>
+      </svg>
+      <span class="brand-name">مسودة الترجمة</span>
+      <span class="version" id="version" dir="ltr"></span>
     </div>
+    <p class="bar-note">ترجمة عربية أولى للفيديو الإنجليزي، والأسطر المشكوك فيها أمامك أولًا</p>
+    <p class="local" title="الخادم يعمل على هذا الجهاز، والمفاتيح لا تصل إلى الصفحة">
+      <span class="dot" aria-hidden="true"></span>يعمل على جهازك
+    </p>
   </header>
 
-  <main class="layout">
-    <form id="job-form" class="steps" novalidate>
-      <section class="step" aria-labelledby="s1">
-        <h2 id="s1"><span class="num">1</span>اختر الفيديو</h2>
-        <label class="drop" id="drop">
-          <input type="file" id="video" name="video"
-                 accept="video/*,audio/*,.mkv,.mov,.m4a,.flac" required>
-          <span class="drop-main" id="drop-main">اسحب الفيديو إلى هنا أو اختره من جهازك</span>
-          <span class="drop-sub" id="drop-sub">فيديو أو صوت بالإنجليزية: mp4، mkv، mov، mp3، wav</span>
-        </label>
-      </section>
+  <div class="app">
+    <!-- New job -->
+    <aside class="panel" aria-labelledby="panel-title">
+      <form id="job-form" novalidate>
+        <fieldset id="form-fields" class="plain">
+          <h1 class="panel-title" id="panel-title">مهمة جديدة</h1>
 
-      <section class="step" aria-labelledby="s2">
-        <h2 id="s2"><span class="num">2</span>اختر من يترجم</h2>
-        <fieldset class="providers" id="providers">
-          <legend class="sr-only">مزوّد الترجمة</legend>
+          <section class="step" aria-labelledby="s1">
+            <h2 id="s1"><span class="num">1</span>الفيديو</h2>
+            <label class="drop" id="drop">
+              <input type="file" id="video" name="video"
+                     accept="video/*,audio/*,.mkv,.mov,.m4a,.flac" required>
+              <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="drop-main" id="drop-main">اسحب الفيديو هنا أو اختره من جهازك</span>
+              <span class="drop-sub" id="drop-sub">كلام إنجليزي، بصيغة mp4 أو mkv أو mov أو mp3 أو wav</span>
+            </label>
+          </section>
+
+          <section class="step" aria-labelledby="s2">
+            <h2 id="s2"><span class="num">2</span>من يترجم</h2>
+            <div class="providers" id="providers" role="radiogroup" aria-labelledby="s2"></div>
+            <label class="field">
+              <span class="label">النموذج</span>
+              <input type="text" id="model" name="model" dir="ltr" autocomplete="off" spellcheck="false">
+              <small id="model-hint">اتركه فارغًا لاستخدام النموذج الافتراضي.</small>
+            </label>
+          </section>
+
+          <section class="step" aria-labelledby="s3">
+            <h2 id="s3"><span class="num">3</span>الإعدادات</h2>
+            <label class="field">
+              <span class="label">دقة التفريغ</span>
+              <select id="whisper_model" name="whisper_model" dir="ltr"></select>
+              <small>الأكبر أدق وأبطأ. small مناسب لمعظم المقاطع.</small>
+            </label>
+            <label class="switch">
+              <input type="checkbox" id="align" name="align" role="switch" checked>
+              <span class="track" aria-hidden="true"></span>
+              <span class="switch-text">توقيت دقيق للكلمات<small id="align-hint">أدق في التوقيت وأبطأ على المعالج.</small></span>
+            </label>
+            <label class="switch">
+              <input type="checkbox" id="local" name="local" role="switch">
+              <span class="track" aria-hidden="true"></span>
+              <span class="switch-text">وضع الخصوصية<small>لا يغادر شيء جهازك، والترجمة عبر Ollama.</small></span>
+            </label>
+            <label class="field">
+              <span class="label">المسرد <span class="opt">اختياري</span></span>
+              <input type="file" id="glossary" name="glossary" accept=".csv">
+              <small>ملف CSV بأعمدة source وtarget وnote لتثبيت ترجمة المصطلحات.</small>
+            </label>
+          </section>
         </fieldset>
-        <label class="field">
-          <span>النموذج</span>
-          <input type="text" id="model" name="model" dir="ltr" autocomplete="off">
-          <small id="model-hint">اتركه فارغًا لاستخدام النموذج الافتراضي.</small>
-        </label>
-      </section>
 
-      <section class="step" aria-labelledby="s3">
-        <h2 id="s3"><span class="num">3</span>اضبط التفاصيل إن أردت</h2>
-        <details class="more">
-          <summary>خيارات إضافية</summary>
-          <label class="field">
-            <span>دقة التفريغ (Whisper)</span>
-            <select id="whisper_model" name="whisper_model" dir="ltr"></select>
-            <small>النماذج الأكبر أدق وأبطأ. small مناسب لمعظم المقاطع.</small>
-          </label>
-          <label class="check">
-            <input type="checkbox" id="align" name="align" checked>
-            <span>توقيت أدق للكلمات (WhisperX)<small id="align-hint">يبطئ التفريغ على المعالج.</small></span>
-          </label>
-          <label class="check">
-            <input type="checkbox" id="local" name="local">
-            <span>وضع الخصوصية<small>لا يخرج شيء من جهازك، والترجمة عبر Ollama.</small></span>
-          </label>
-          <label class="field">
-            <span>المسرد (اختياري)</span>
-            <input type="file" id="glossary" name="glossary" accept=".csv">
-            <small>ملف CSV بأعمدة source وtarget وnote لتثبيت ترجمة المصطلحات.</small>
-          </label>
-        </details>
-      </section>
-
-      <div class="submit">
-        <button type="submit" id="run">أنشئ الترجمة العربية</button>
-        <p class="form-error" id="form-error" role="alert" hidden></p>
-      </div>
-    </form>
-
-    <section class="results" aria-live="polite">
-      <div id="state-empty" class="state">
-        <p class="empty-title">ستظهر الترجمة هنا</p>
-        <p class="empty-text">اختر فيديو واضغط «أنشئ الترجمة العربية». مقطع من دقيقة يستغرق نحو دقيقة على المعالج.</p>
-      </div>
-
-      <div id="state-running" class="state" hidden>
-        <p class="running-title">جارٍ العمل على <bdi id="running-name"></bdi></p>
-        <ol class="stages" id="stages">
-          <li data-stage="audio">استخراج الصوت</li>
-          <li data-stage="transcribe">تحويل الكلام إلى نص</li>
-          <li data-stage="align">ضبط توقيت الكلمات</li>
-          <li data-stage="translate">الترجمة</li>
-          <li data-stage="subtitles">تقسيم الترجمة على الشاشة</li>
-        </ol>
-        <p class="elapsed">مرّ <span id="elapsed">0:00</span></p>
-      </div>
-
-      <div id="state-error" class="state" hidden>
-        <p class="error-title">لم تكتمل الترجمة</p>
-        <p class="error-text" id="error-text" dir="auto"></p>
-        <p class="empty-text">عدّل الخيارات وحاول مرة أخرى.</p>
-      </div>
-
-      <div id="state-done" hidden>
-        <dl class="stats" id="stats"></dl>
-        <div class="tabs" role="tablist" aria-label="النتائج">
-          <button role="tab" id="tab-review" aria-controls="panel-review" aria-selected="true">المراجعة</button>
-          <button role="tab" id="tab-preview" aria-controls="panel-preview" aria-selected="false" tabindex="-1">المعاينة</button>
-          <button role="tab" id="tab-files" aria-controls="panel-files" aria-selected="false" tabindex="-1">الملفات</button>
+        <div class="submit">
+          <button type="submit" id="run" class="button primary big">أنشئ الترجمة العربية</button>
+          <p class="form-error" id="form-error" role="alert" hidden></p>
+          <p class="fine">مسودة لمترجم يراجعها، وليست ترجمة نهائية.</p>
         </div>
+      </form>
+    </aside>
 
-        <div role="tabpanel" id="panel-review" aria-labelledby="tab-review">
-          <label class="check filter">
-            <input type="checkbox" id="only-flagged" checked>
-            <span>اعرض الأسطر التي تحتاج مراجعة فقط</span>
-          </label>
-          <ol class="review" id="review"></ol>
-        </div>
-
-        <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" hidden>
-          <div class="preview-controls">
-            <label class="field inline"><span>من الثانية</span>
-              <input type="number" id="pv-start" min="0" step="1" value="0" dir="ltr"></label>
-            <label class="field inline"><span>المدة بالثواني</span>
-              <input type="number" id="pv-duration" min="5" max="600" step="5" value="60" dir="ltr"></label>
-            <button type="button" id="pv-run" class="secondary">اعرض المعاينة</button>
+    <!-- Workspace -->
+    <main class="work">
+      <!-- Before and during a run -->
+      <section class="stage" id="stage" aria-live="polite">
+        <div class="screen">
+          <p class="screen-tc" dir="ltr" id="screen-tc">00:00:00,000</p>
+          <div class="screen-cue">
+            <p class="cue-line cue-main" id="cue-main">ستظهر ترجمتك هنا</p>
+            <p class="cue-line" id="cue-sub">اختر فيديو من اللوحة، ثم اضغط «أنشئ الترجمة العربية»</p>
           </div>
-          <p class="hint" id="pv-status" role="status">تُحرق الترجمة على جزء من الفيديو لتراها كما سيراها المشاهد.</p>
-          <video id="pv-video" controls hidden></video>
         </div>
-
-        <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" hidden>
-          <ul class="files" id="files"></ul>
+        <ol class="stepper" id="stages" aria-label="مراحل العمل">
+          <li data-stage="audio"><span class="s-dot"></span><span class="s-name">استخراج الصوت</span></li>
+          <li data-stage="transcribe"><span class="s-dot"></span><span class="s-name">تفريغ الكلام</span></li>
+          <li data-stage="align"><span class="s-dot"></span><span class="s-name">ضبط التوقيت</span></li>
+          <li data-stage="translate"><span class="s-dot"></span><span class="s-name">الترجمة</span></li>
+          <li data-stage="subtitles"><span class="s-dot"></span><span class="s-name">تقسيم الأسطر</span></li>
+        </ol>
+        <div class="error-box" id="error-box" role="alert" hidden>
+          <p class="error-title">لم تكتمل الترجمة</p>
+          <pre class="error-text" id="error-text" dir="auto"></pre>
+          <p class="muted">عدّل الإعدادات في اللوحة وحاول مرة أخرى.</p>
         </div>
-      </div>
-    </section>
-  </main>
+      </section>
 
-  <footer class="foot">
-    <p>هذه مسودة لمترجم يراجعها، وليست ترجمة نهائية. مفاتيح الـ API تبقى في ملف ‎.env‎ على جهازك.</p>
-  </footer>
+      <!-- Result -->
+      <section class="result" id="result" hidden>
+        <header class="job-head">
+          <div class="job-title">
+            <h2><bdi id="job-name"></bdi></h2>
+            <p class="job-sub" id="job-sub"></p>
+          </div>
+          <dl class="stats" id="stats"></dl>
+          <div class="job-actions">
+            <a class="button primary" id="dl-srt" download>تنزيل الترجمة</a>
+            <button type="button" class="button" id="new-job">مهمة جديدة</button>
+          </div>
+        </header>
+
+        <div class="editor">
+          <div class="player">
+            <div class="player-frame">
+              <video id="player" controls preload="metadata" playsinline></video>
+              <p class="player-msg" id="player-msg" hidden>المتصفح لا يعرض هذه الصيغة. أنشئ مقطعًا بترجمة محروقة من تبويب «الملفات».</p>
+            </div>
+            <p class="now-line" id="now-line" aria-live="off"></p>
+          </div>
+
+          <div class="side">
+            <div class="tabs" role="tablist" aria-label="النتائج">
+              <button type="button" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="true">الأسطر</button>
+              <button type="button" role="tab" id="tab-files" aria-controls="panel-files" aria-selected="false" tabindex="-1">الملفات</button>
+            </div>
+
+            <div role="tabpanel" id="panel-review" aria-labelledby="tab-review" class="tabpanel">
+              <div class="seg" role="radiogroup" aria-label="الأسطر المعروضة">
+                <label><input type="radio" name="view" value="flagged" checked><span>تحتاج مراجعة <b id="count-flagged"></b></span></label>
+                <label><input type="radio" name="view" value="all"><span>كل الأسطر <b id="count-all"></b></span></label>
+              </div>
+              <p class="list-hint" id="list-hint"></p>
+              <ol class="cues" id="review"></ol>
+            </div>
+
+            <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" class="tabpanel" hidden>
+              <ul class="files" id="files"></ul>
+              <section class="export">
+                <h3>مقطع بترجمة محروقة</h3>
+                <p class="muted">تُكتب الترجمة على الصورة نفسها، فيراها أي أحد دون ملف SRT.</p>
+                <div class="export-row">
+                  <label class="field inline"><span class="label">من الثانية</span>
+                    <input type="number" id="pv-start" min="0" step="1" value="0" dir="ltr"></label>
+                  <label class="field inline"><span class="label">المدة بالثواني</span>
+                    <input type="number" id="pv-duration" min="5" max="600" step="5" value="60" dir="ltr"></label>
+                  <button type="button" id="pv-run" class="button">أنشئ المقطع</button>
+                </div>
+                <p class="muted" id="pv-status" role="status"></p>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

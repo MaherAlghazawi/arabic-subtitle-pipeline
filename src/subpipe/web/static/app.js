@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 
-const PROVIDER_NAMES = {
+const PROVIDERS = {
   anthropic: { name: "Claude", note: "Anthropic" },
   openai: { name: "GPT", note: "OpenAI" },
   ollama: { name: "Ollama", note: "على جهازك، بلا إنترنت" },
@@ -15,29 +15,41 @@ const FLAG_LABELS = {
   alignment_fallback: "توقيت تقريبي",
   timing_estimated: "توقيت مقسوم تقديريًا",
   line_too_long: "سطر طويل",
-  too_many_lines: "أسطر كثيرة",
+  too_many_lines: "أكثر من سطرين",
   reading_speed: "سريع القراءة",
   too_short: "قصير جدًا",
   too_long: "طويل جدًا",
   gap_too_small: "فاصل قصير",
 };
+// Flags about meaning (worth reading closely) versus layout and timing.
+const MEANING_FLAGS = new Set(["low_asr_confidence", "llm_uncertain", "glossary_miss"]);
 
 const FILE_LABELS = {
-  "output.ar.srt": ["الترجمة العربية", "ملف SRT جاهز لأي مشغّل أو محرر ترجمة"],
+  "output.ar.srt": ["الترجمة العربية", "ملف SRT لأي مشغّل أو محرر ترجمة"],
   "source.en.srt": ["النص الإنجليزي", "التفريغ الأصلي بتوقيته"],
-  "review_report.md": ["تقرير المراجعة", "الأسطر المشكوك فيها أولًا، للقراءة"],
-  "review_report.csv": ["تقرير المراجعة (جدول)", "يفتح في Excel"],
+  "review_report.md": ["تقرير المراجعة", "الأسطر المشكوك فيها أولًا"],
+  "review_report.csv": ["تقرير المراجعة كجدول", "يفتح في Excel"],
   "run_log.json": ["سجل التشغيل", "الأوقات والتكلفة وعدد الرموز"],
-  "preview.mp4": ["المعاينة", "آخر مقطع معاينة أنشأته"],
+  "preview.mp4": ["مقطع بترجمة محروقة", "آخر مقطع أنشأته"],
 };
 
 const STAGE_ORDER = ["audio", "transcribe", "align", "translate", "subtitles"];
+const STAGE_TEXT = {
+  audio: "نستخرج الصوت من الفيديو",
+  transcribe: "نحوّل الكلام الإنجليزي إلى نص",
+  align: "نضبط توقيت كل كلمة",
+  translate: "نترجم إلى العربية مع مراعاة السياق",
+  subtitles: "نقسّم الترجمة إلى أسطر على الشاشة",
+};
+
+const arNum = new Intl.NumberFormat("ar");
 
 let config = null;
 let job = null;
 let pollTimer = null;
 let clock = null;
 let startedAt = 0;
+let cueEnd = null;
 
 /* ---------- helpers ---------- */
 
@@ -48,8 +60,8 @@ function el(tag, attrs = {}, ...children) {
     if (k === "class") node.className = v;
     else node.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children) {
-    if (c === null || c === undefined) continue;
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
     node.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
   return node;
@@ -60,16 +72,21 @@ function clockText(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function timecode(t) {
+function timecode(t, withHours = false) {
   const ms = Math.round(t * 1000);
   const h = Math.floor(ms / 3600000);
   const m = Math.floor((ms % 3600000) / 60000);
   const s = Math.floor((ms % 60000) / 1000);
-  const pad = (n, w = 2) => String(n).padStart(w, "0");
-  return `${h ? pad(h) + ":" : ""}${pad(m)}:${pad(s)}.${pad(ms % 1000, 3).slice(0, 1)}`;
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  if (withHours) return `${p(h)}:${p(m)}:${p(s)},${p(ms % 1000, 3)}`;
+  return `${h ? p(h) + ":" : ""}${p(m)}:${p(s)}.${Math.floor((ms % 1000) / 100)}`;
 }
 
-const arNum = new Intl.NumberFormat("ar", { maximumFractionDigits: 1 });
+function money(usd) {
+  if (usd === null || usd === undefined) return "مجانًا";
+  if (usd === 0) return "$0";
+  return `$${usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2)}`;
+}
 
 async function api(path, options = {}) {
   const res = await fetch(path, options);
@@ -87,21 +104,30 @@ async function api(path, options = {}) {
   return body;
 }
 
-function show(state) {
-  for (const id of ["state-empty", "state-running", "state-error", "state-done"]) {
-    $(id).hidden = id !== state;
-  }
+function setView(view) {
+  document.body.dataset.view = view;
+  $("stage").hidden = view === "done";
+  $("result").hidden = view !== "done";
+  $("form-fields").disabled = view === "running";
 }
 
-/* ---------- form setup ---------- */
+function setCue(main, sub) {
+  $("cue-main").textContent = main;
+  $("cue-sub").textContent = sub || "";
+  $("cue-sub").hidden = !sub;
+}
+
+/* ---------- form ---------- */
 
 function buildProviders() {
   const box = $("providers");
-  const first = config.providers.find((p) => p.id === config.default_provider && p.ready)
-    || config.providers.find((p) => p.ready)
-    || config.providers[0];
+  box.replaceChildren();
+  const first =
+    config.providers.find((p) => p.id === config.default_provider && p.ready) ||
+    config.providers.find((p) => p.ready) ||
+    config.providers[0];
   for (const p of config.providers) {
-    const meta = PROVIDER_NAMES[p.id] || { name: p.id, note: "" };
+    const meta = PROVIDERS[p.id] || { name: p.id, note: "" };
     const input = el("input", {
       type: "radio",
       name: "provider",
@@ -110,18 +136,19 @@ function buildProviders() {
       disabled: !p.ready,
       "data-ready": p.ready ? "1" : null,
     });
-    const status = p.ready
-      ? el("span", { class: "ready" }, p.id === "ollama" ? "محلي" : "المفتاح موجود")
-      : el("span", { class: "missing" }, p.id === "ollama" ? "غير مشغّل" : "لا يوجد مفتاح");
-    const row = el(
-      "label",
-      { class: "provider" + (p.ready ? "" : " off") },
-      input,
-      el("span", { class: "p-name" }, meta.name, el("small", {}, meta.note)),
-      status,
-    );
     input.addEventListener("change", updateModelHint);
-    box.append(row);
+    const state = p.ready
+      ? el("span", { class: "p-state ready" }, p.id === "ollama" ? "يعمل" : "المفتاح موجود")
+      : el("span", { class: "p-state missing" }, p.id === "ollama" ? "غير مشغّل" : "لا يوجد مفتاح");
+    box.append(
+      el(
+        "label",
+        { class: "provider" },
+        input,
+        el("span", { class: "p-name" }, meta.name, el("small", {}, meta.note)),
+        state,
+      ),
+    );
   }
   updateModelHint();
 }
@@ -133,24 +160,26 @@ function currentProvider() {
 }
 
 function updateModelHint() {
+  const local = $("local").checked;
+  document.querySelectorAll('input[name="provider"]').forEach((r) => {
+    r.disabled = local || !r.dataset.ready;
+  });
   const p = config.providers.find((x) => x.id === currentProvider());
-  $("model").placeholder = p ? p.model : "";
-  $("model-hint").textContent = p
-    ? `اتركه فارغًا لاستخدام ${p.model}.`
-    : "اتركه فارغًا لاستخدام النموذج الافتراضي.";
-  const radios = document.querySelectorAll('input[name="provider"]');
-  radios.forEach((r) => (r.disabled = $("local").checked || !r.dataset.ready));
+  $("model").placeholder = p && p.model ? p.model : "";
+  $("model-hint").textContent =
+    p && p.model ? `اتركه فارغًا لاستخدام ${p.model}.` : "اكتب اسم النموذج.";
 }
 
 function buildWhisper() {
   const sel = $("whisper_model");
+  sel.replaceChildren();
   for (const m of config.whisper_models) {
     sel.append(el("option", { value: m, selected: m === config.whisper_model }, m));
   }
   if (!config.align_available) {
     $("align").checked = false;
     $("align").disabled = true;
-    $("align-hint").textContent = "غير مثبّت على هذا الخادم (pip install \".[align]\").";
+    $("align-hint").textContent = "غير مثبّت على هذا الجهاز. ثبّته بـ pip install -e \".[align]\".";
   }
 }
 
@@ -161,19 +190,20 @@ function setupDrop() {
     const f = input.files[0];
     if (!f) return;
     $("drop-main").textContent = f.name;
-    $("drop-sub").textContent = `${arNum.format(f.size / 1048576)} م.ب، اضغط لتغييره`;
+    $("drop-sub").textContent = `${arNum.format(Math.round((f.size / 1048576) * 10) / 10)} م.ب. اضغط لاختيار ملف آخر.`;
     drop.classList.add("has-file");
+    formError("");
   };
   input.addEventListener("change", showName);
-  ["dragenter", "dragover"].forEach((ev) =>
+  for (const ev of ["dragenter", "dragover"]) {
     drop.addEventListener(ev, (e) => {
       e.preventDefault();
       drop.classList.add("over");
-    }),
-  );
-  ["dragleave", "drop"].forEach((ev) =>
-    drop.addEventListener(ev, () => drop.classList.remove("over")),
-  );
+    });
+  }
+  for (const ev of ["dragleave", "drop"]) {
+    drop.addEventListener(ev, () => drop.classList.remove("over"));
+  }
   drop.addEventListener("drop", (e) => {
     e.preventDefault();
     if (e.dataTransfer.files.length) {
@@ -184,12 +214,11 @@ function setupDrop() {
 }
 
 function formError(text) {
-  const box = $("form-error");
-  box.textContent = text || "";
-  box.hidden = !text;
+  $("form-error").textContent = text || "";
+  $("form-error").hidden = !text;
 }
 
-/* ---------- running a job ---------- */
+/* ---------- running ---------- */
 
 async function submit(e) {
   e.preventDefault();
@@ -197,7 +226,7 @@ async function submit(e) {
   const file = $("video").files[0];
   if (!file) {
     formError("اختر فيديو أولًا.");
-    $("drop").focus();
+    $("video").focus();
     return;
   }
   const data = new FormData();
@@ -210,51 +239,56 @@ async function submit(e) {
   const glossary = $("glossary").files[0];
   if (glossary) data.append("glossary", glossary);
 
-  $("run").disabled = true;
-  $("run").textContent = "جارٍ الرفع…";
+  const run = $("run");
+  run.disabled = true;
+  run.textContent = "جارٍ رفع الفيديو…";
   try {
     job = await api("/api/jobs", { method: "POST", body: data });
   } catch (err) {
     formError(err.message);
-    resetButton();
+    resetRun();
     return;
   }
-  $("run").textContent = "جارٍ العمل…";
+  run.textContent = "جارٍ العمل…";
   startRunning(file.name);
   poll();
 }
 
-function resetButton() {
+function resetRun() {
   $("run").disabled = false;
   $("run").textContent = "أنشئ الترجمة العربية";
 }
 
 function startRunning(name) {
-  $("running-name").textContent = name;
+  setView("running");
+  $("error-box").hidden = true;
   for (const li of $("stages").children) li.className = "";
   if (!$("align").checked) $("stages").querySelector('[data-stage="align"]').className = "skip";
+  setCue(name, "نجهّز الملف");
   startedAt = Date.now();
-  $("elapsed").textContent = "0:00";
   clearInterval(clock);
-  clock = setInterval(() => {
-    $("elapsed").textContent = clockText((Date.now() - startedAt) / 1000);
-  }, 1000);
-  show("state-running");
-  // On narrow screens the results sit under the form, so bring them into view.
-  if (window.matchMedia("(max-width: 900px)").matches) {
+  const tick = () => {
+    $("screen-tc").textContent = timecode((Date.now() - startedAt) / 1000, true);
+  };
+  tick();
+  clock = setInterval(tick, 250);
+  if (window.matchMedia("(max-width: 820px)").matches) {
     const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document.querySelector(".results").scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+    $("stage").scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
   }
 }
 
 function markStages(stage) {
   const at = STAGE_ORDER.indexOf(stage);
   for (const li of $("stages").children) {
-    if (li.className === "skip") continue;
+    if (li.classList.contains("skip")) continue;
     const i = STAGE_ORDER.indexOf(li.dataset.stage);
     li.className = at < 0 ? "" : i < at ? "done" : i === at ? "now" : "";
     if (i === at) li.setAttribute("aria-current", "step");
     else li.removeAttribute("aria-current");
+  }
+  if (STAGE_TEXT[stage]) {
+    setCue(job.name, `${STAGE_TEXT[stage]}، مرّ ${clockText((Date.now() - startedAt) / 1000)}`);
   }
 }
 
@@ -262,7 +296,7 @@ async function poll() {
   clearTimeout(pollTimer);
   try {
     job = await api(`/api/jobs/${job.id}`);
-  } catch (err) {
+  } catch {
     pollTimer = setTimeout(poll, 3000);
     return;
   }
@@ -272,19 +306,34 @@ async function poll() {
     return;
   }
   clearInterval(clock);
-  resetButton();
+  resetRun();
   if (job.status === "error") {
+    setView("setup");
+    setCue("لم تكتمل الترجمة", job.name);
     $("error-text").textContent = job.error;
-    show("state-error");
+    $("error-box").hidden = false;
+    for (const li of $("stages").children) {
+      if (li.classList.contains("now")) li.className = "";
+    }
     return;
   }
   renderDone();
 }
 
-/* ---------- results ---------- */
+/* ---------- result ---------- */
 
 function renderDone() {
   const s = job.summary;
+  setView("done");
+  window.scrollTo(0, 0);
+
+  $("job-name").textContent = job.name;
+  const who = PROVIDERS[s.provider] ? PROVIDERS[s.provider].name : s.provider;
+  const parts = [`ترجمها ${who}`];
+  if (s.model) parts.push(`بالنموذج ${s.model}`);
+  if (s.media_duration_s) parts.push(`لفيديو مدته ${clockText(s.media_duration_s)}`);
+  $("job-sub").textContent = parts.join(" ");
+
   const stats = $("stats");
   stats.replaceChildren();
   const add = (value, label, cls) =>
@@ -292,71 +341,144 @@ function renderDone() {
   add(arNum.format(s.subtitles), "سطر ترجمة");
   add(arNum.format(s.flagged), "تحتاج مراجعة", s.flagged ? "warn" : null);
   add(clockText(s.total_s || 0), "وقت المعالجة");
-  add(
-    s.cost_usd === null || s.cost_usd === undefined
-      ? "مجانًا"
-      : `$${s.cost_usd < 0.01 ? s.cost_usd.toFixed(4) : s.cost_usd.toFixed(2)}`,
-    "تكلفة الترجمة",
-  );
+  add(money(s.cost_usd), "التكلفة");
 
-  renderReview();
+  $("dl-srt").href = `/api/jobs/${job.id}/files/output.ar.srt`;
+  $("count-flagged").textContent = arNum.format(s.flagged);
+  $("count-all").textContent = arNum.format(s.subtitles);
+  document.querySelector('input[name="view"][value="flagged"]').checked = s.flagged > 0;
+  document.querySelector('input[name="view"][value="all"]').checked = s.flagged === 0;
+
+  setupPlayer();
+  renderCues();
   renderFiles();
-  $("pv-video").hidden = true;
-  $("pv-status").textContent = "تُحرق الترجمة على جزء من الفيديو لتراها كما سيراها المشاهد.";
+  $("pv-status").textContent = "";
   selectTab($("tab-review"), false);
-  show("state-done");
 }
 
-function renderReview() {
+function setupPlayer() {
+  const video = $("player");
+  video.pause();
+  video.replaceChildren();
+  $("player-msg").hidden = true;
+  $("now-line").textContent = "";
+  video.src = `/api/jobs/${job.id}/media`;
+  const track = el("track", {
+    kind: "subtitles",
+    srclang: "ar",
+    label: "العربية",
+    src: `/api/jobs/${job.id}/subtitles.vtt`,
+    default: true,
+  });
+  video.append(track);
+  track.addEventListener("load", () => {
+    track.track.mode = "showing";
+  });
+  video.onerror = () => {
+    $("player-msg").hidden = false;
+  };
+  video.ontimeupdate = () => {
+    if (cueEnd !== null && video.currentTime >= cueEnd) {
+      video.pause();
+      cueEnd = null;
+    }
+    highlightPlaying(video.currentTime);
+  };
+}
+
+function highlightPlaying(t) {
+  let current = null;
+  for (const li of $("review").children) {
+    const on = li.dataset.start !== undefined && t >= +li.dataset.start && t < +li.dataset.end;
+    li.classList.toggle("playing", on);
+    if (on) current = li;
+  }
+  const row = job.rows.find((r) => t >= r.start && t < r.end);
+  $("now-line").textContent = row ? row.translation : "";
+  return current;
+}
+
+function playCue(r) {
+  const video = $("player");
+  if (!$("player-msg").hidden) return;
+  video.currentTime = r.start + 0.01;
+  cueEnd = r.end;
+  video.play().catch(() => {});
+}
+
+function noteLines(notes) {
+  const label = { "LLM: ": "ملاحظة الترجمة: ", "Glossary: ": "المسرد: " };
+  const out = [];
+  for (const n of notes || []) {
+    if (n.startsWith("ASR: ")) continue; // raw decoder numbers; the flag already says it
+    const prefix = Object.keys(label).find((k) => n.startsWith(k));
+    out.push(
+      el("p", { class: "note", dir: "auto" }, prefix ? label[prefix] + n.slice(prefix.length) : n),
+    );
+  }
+  return out;
+}
+
+function renderCues() {
   const list = $("review");
   list.replaceChildren();
-  const onlyFlagged = $("only-flagged").checked;
-  const rows = job.rows.filter((r) => !onlyFlagged || r.flags.length);
+  const view = document.querySelector('input[name="view"]:checked').value;
+  const rows =
+    view === "flagged"
+      ? job.rows.filter((r) => r.flags.length)
+      : [...job.rows].sort((a, b) => a.start - b.start);
+  $("list-hint").textContent =
+    view === "flagged"
+      ? "مرتبة من الأخطر إلى الأقل. الأحمر يمس المعنى، والبني يمس الطول أو التوقيت."
+      : "بترتيب ظهورها في الفيديو.";
   if (!rows.length) {
     list.append(
       el(
         "li",
-        { class: "row clean" },
-        onlyFlagged
-          ? "لا توجد أسطر تحتاج مراجعة. ألغِ التحديد أعلاه لرؤية كل الترجمة."
-          : "لا توجد أسطر.",
+        { class: "empty-list" },
+        el("b", {}, "لا توجد أسطر تحتاج مراجعة"),
+        "كل الأسطر ضمن القواعد. اختر «كل الأسطر» لقراءة الترجمة كاملة.",
       ),
     );
     return;
   }
   for (const r of rows) {
-    const level = r.risk >= 3 ? "r-high" : r.flags.length ? "r-mid" : "";
-    const tags = el("ul", { class: "tags" });
-    for (const f of r.flags) {
-      const high = ["low_asr_confidence", "llm_uncertain", "glossary_miss"].includes(f);
-      tags.append(el("li", { class: "tag " + (high ? "t-high" : "t-mid") }, FLAG_LABELS[f] || f));
-    }
-    list.append(
-      el(
-        "li",
-        { class: `row ${level}` },
-        el("p", { class: "time", dir: "ltr" }, el("b", {}, `#${r.index}`), `${timecode(r.start)} – ${timecode(r.end)}`),
-        el("p", { class: "ar", dir: "rtl" }, r.translation),
-        el("p", { class: "en", dir: "ltr", lang: "en" }, r.source),
-        r.flags.length ? tags : null,
-        ...noteLines(r.notes),
-      ),
+    const meaning = r.flags.some((f) => MEANING_FLAGS.has(f));
+    const level = meaning ? "r-high" : r.flags.length ? "r-mid" : "";
+    const chips = r.flags.length
+      ? el(
+          "ul",
+          { class: "chips" },
+          r.flags.map((f) =>
+            el("li", { class: "chip " + (MEANING_FLAGS.has(f) ? "c-high" : "c-mid") }, FLAG_LABELS[f] || f),
+          ),
+        )
+      : null;
+    const li = el(
+      "li",
+      {
+        class: `cue ${level}`,
+        tabindex: "0",
+        "data-start": r.start,
+        "data-end": r.end,
+        "aria-label": `السطر ${r.index}، ${timecode(r.start)}`,
+      },
+      el("p", { class: "tc", dir: "ltr" }, el("b", {}, `#${r.index}`), el("span", {}, timecode(r.start))),
+      el("p", { class: "ar", dir: "rtl" }, r.translation),
+      el("p", { class: "en", dir: "ltr", lang: "en" }, r.source),
+      chips,
+      noteLines(r.notes),
     );
+    li.addEventListener("click", () => playCue(r));
+    li.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        playCue(r);
+      }
+    });
+    list.append(li);
   }
-}
-
-// The pipeline writes notes as "LLM: …", "Glossary: …" or "ASR: …". The ASR note is
-// raw decoder numbers that the flag already explains, so the page leaves it out.
-function noteLines(notes) {
-  const label = { "LLM: ": "ملاحظة الترجمة: ", "Glossary: ": "المسرد: " };
-  const out = [];
-  for (const n of notes || []) {
-    const prefix = Object.keys(label).find((k) => n.startsWith(k));
-    if (n.startsWith("ASR: ")) continue;
-    const text = prefix ? label[prefix] + n.slice(prefix.length) : n;
-    out.push(el("p", { class: "notes", dir: "auto" }, text));
-  }
-  return out;
+  highlightPlaying($("player").currentTime || 0);
 }
 
 function renderFiles() {
@@ -375,7 +497,7 @@ function renderFiles() {
           el("span", { class: "f-desc" }, desc),
           el("span", { class: "f-file", dir: "ltr" }, name),
         ),
-        el("a", { href: `/api/jobs/${job.id}/files/${name}`, download: true }, "تنزيل"),
+        el("a", { class: "button", href: `/api/jobs/${job.id}/files/${name}`, download: true }, "تنزيل"),
       ),
     );
   }
@@ -385,7 +507,7 @@ async function makePreview() {
   const btn = $("pv-run");
   const status = $("pv-status");
   btn.disabled = true;
-  status.textContent = "جارٍ إنشاء المعاينة، قد يستغرق ذلك دقيقة…";
+  status.textContent = "جارٍ إنشاء المقطع، قد يستغرق دقيقة…";
   try {
     const res = await api(`/api/jobs/${job.id}/preview`, {
       method: "POST",
@@ -395,17 +517,27 @@ async function makePreview() {
         duration: Number($("pv-duration").value) || 60,
       }),
     });
-    const video = $("pv-video");
-    video.src = res.url;
-    video.hidden = false;
-    status.textContent = "المعاينة جاهزة.";
-    job.files = job.files.includes("preview.mp4") ? job.files : [...job.files, "preview.mp4"];
+    status.replaceChildren("المقطع جاهز. ");
+    const old = document.querySelector(".export video");
+    if (old) old.remove();
+    status.after(el("video", { src: res.url, controls: true, playsinline: true }));
+    if (!job.files.includes("preview.mp4")) job.files.push("preview.mp4");
     renderFiles();
   } catch (err) {
     status.textContent = err.message;
   } finally {
     btn.disabled = false;
   }
+}
+
+function newJob() {
+  $("player").pause();
+  setView("setup");
+  setCue("ستظهر ترجمتك هنا", "اختر فيديو من اللوحة، ثم اضغط «أنشئ الترجمة العربية»");
+  $("screen-tc").textContent = "00:00:00,000";
+  for (const li of $("stages").children) li.className = "";
+  window.scrollTo(0, 0);
+  $("video").focus();
 }
 
 /* ---------- tabs ---------- */
@@ -426,17 +558,10 @@ function setupTabs() {
   tabs.forEach((t, i) => {
     t.addEventListener("click", () => selectTab(t));
     t.addEventListener("keydown", (e) => {
-      // RTL: the right arrow moves to the previous tab.
-      const step = { ArrowLeft: 1, ArrowRight: -1 }[e.key];
+      const step = { ArrowLeft: 1, ArrowRight: -1 }[e.key]; // RTL order
       if (step) {
         e.preventDefault();
         selectTab(tabs[(i + step + tabs.length) % tabs.length]);
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        selectTab(tabs[0]);
-      } else if (e.key === "End") {
-        e.preventDefault();
-        selectTab(tabs[tabs.length - 1]);
       }
     });
   });
@@ -449,8 +574,12 @@ async function init() {
   setupTabs();
   $("job-form").addEventListener("submit", submit);
   $("local").addEventListener("change", updateModelHint);
-  $("only-flagged").addEventListener("change", renderReview);
+  document.querySelectorAll('input[name="view"]').forEach((r) => r.addEventListener("change", renderCues));
   $("pv-run").addEventListener("click", makePreview);
+  $("new-job").addEventListener("click", newJob);
+  api("/api/meta")
+    .then((m) => ($("version").textContent = `v${m.version}`))
+    .catch(() => {});
   try {
     config = await api("/api/config");
   } catch (err) {

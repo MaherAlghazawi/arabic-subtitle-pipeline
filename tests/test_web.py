@@ -35,7 +35,8 @@ def test_page_and_assets_are_served(client):
     page = client.get("/")
     assert page.status_code == 200
     assert 'dir="rtl"' in page.text
-    for asset in ("/static/app.css", "/static/app.js"):
+    font = "/static/fonts/plex-arabic-arabic-400.woff2"
+    for asset in ("/static/app.css", "/static/app.js", font):
         assert client.get(asset).status_code == 200
 
 
@@ -109,6 +110,12 @@ def test_job_runs_and_serves_results(client, tone_video, monkeypatch):
     assert client.get(f"/api/jobs/{job}/files/input.mp4").status_code == 404
     assert client.get(f"/api/jobs/{job}/files/..%2Finput.mp4").status_code == 404
 
+    media = client.get(f"/api/jobs/{job}/media", headers={"Range": "bytes=0-99"})
+    assert media.status_code == 206 and media.headers["content-type"] == "video/mp4"
+    vtt = client.get(f"/api/jobs/{job}/subtitles.vtt")
+    assert vtt.status_code == 200 and vtt.text.startswith("WEBVTT")
+    assert "-->" in vtt.text and "," not in vtt.text.split("-->")[0].splitlines()[-1]
+
     pv = client.post(f"/api/jobs/{job}/preview", json={"start": 0, "duration": 1})
     assert pv.status_code == 200, pv.text
     video = client.get(pv.json()["url"])
@@ -147,3 +154,16 @@ def test_ollama_not_ready_when_nothing_listens():
     from subpipe.web.app import ollama_running
 
     assert ollama_running("http://127.0.0.1:9", timeout=0.2) is False
+
+
+def test_meta_reports_version(client):
+    from subpipe import __version__
+
+    assert client.get("/api/meta").json() == {"version": __version__}
+
+
+def test_srt_to_vtt():
+    from subpipe.web.app import srt_to_vtt
+
+    out = srt_to_vtt("\ufeff1\r\n00:00:01,500 --> 00:00:02,000\r\nمرحبًا, أهلًا\r\n")
+    assert out == "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.000\nمرحبًا, أهلًا\n"
