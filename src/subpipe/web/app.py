@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import mimetypes
 import shutil
 import tempfile
 import threading
@@ -32,6 +33,7 @@ from subpipe.report import ranked, risk
 log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
+mimetypes.add_type("font/woff2", ".woff2")  # missing from the Windows registry
 PROVIDERS = ["anthropic", "openai", "ollama"]
 WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v3"]
 DOWNLOADS = {

@@ -38,6 +38,7 @@ def test_page_and_assets_are_served(client):
     font = "/static/fonts/plex-arabic-arabic-400.woff2"
     for asset in ("/static/app.css", "/static/app.js", font):
         assert client.get(asset).status_code == 200
+    assert client.get(font).headers["content-type"] == "font/woff2"
 
 
 def test_config_reports_keys_without_values(client, monkeypatch):
