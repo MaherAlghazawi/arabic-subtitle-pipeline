@@ -18,12 +18,8 @@
         <rect x="10" y="22" width="12" height="3" rx="1.5" fill="#fff"/>
       </svg>
       <span class="brand-name">مسودة الترجمة</span>
-      <span class="version" id="version" dir="ltr"></span>
     </div>
     <p class="bar-note">ترجمة عربية أولى للفيديو الإنجليزي، والأسطر المشكوك فيها أمامك أولًا</p>
-    <p class="local" title="الخادم يعمل على هذا الجهاز، والمفاتيح لا تصل إلى الصفحة">
-      <span class="dot" aria-hidden="true"></span>يعمل على جهازك
-    </p>
   </header>
 
   <div class="app">
@@ -45,44 +41,55 @@
           </section>
 
           <section class="step" aria-labelledby="s2">
-            <h2 id="s2"><span class="num">2</span>من يترجم</h2>
-            <div class="providers" id="providers" role="radiogroup" aria-labelledby="s2"></div>
-            <label class="field">
-              <span class="label">النموذج</span>
-              <input type="text" id="model" name="model" dir="ltr" autocomplete="off" spellcheck="false">
-              <small id="model-hint">اتركه فارغًا لاستخدام النموذج الافتراضي.</small>
-            </label>
+            <h2 id="s2"><span class="num">2</span>الدقة</h2>
+            <div class="seg seg-wide" role="radiogroup" aria-labelledby="s2" id="presets">
+              <label><input type="radio" name="preset" value="fast"><span>سريع</span></label>
+              <label><input type="radio" name="preset" value="balanced" checked><span>متوازن</span></label>
+              <label><input type="radio" name="preset" value="best"><span>أدق</span></label>
+            </div>
+            <p class="hint" id="preset-hint">مناسب لمعظم المقاطع. دقيقة من الفيديو تستغرق نحو دقيقة.</p>
           </section>
 
-          <section class="step" aria-labelledby="s3">
-            <h2 id="s3"><span class="num">3</span>الإعدادات</h2>
-            <label class="field">
-              <span class="label">دقة التفريغ</span>
-              <select id="whisper_model" name="whisper_model" dir="ltr"></select>
-              <small>الأكبر أدق وأبطأ. small مناسب لمعظم المقاطع.</small>
-            </label>
-            <label class="switch">
-              <input type="checkbox" id="align" name="align" role="switch" checked>
-              <span class="track" aria-hidden="true"></span>
-              <span class="switch-text">توقيت دقيق للكلمات<small id="align-hint">أدق في التوقيت وأبطأ على المعالج.</small></span>
-            </label>
-            <label class="switch">
-              <input type="checkbox" id="local" name="local" role="switch">
-              <span class="track" aria-hidden="true"></span>
-              <span class="switch-text">وضع الخصوصية<small>لا يغادر شيء جهازك، والترجمة عبر Ollama.</small></span>
-            </label>
-            <label class="field">
-              <span class="label">المسرد <span class="opt">اختياري</span></span>
-              <input type="file" id="glossary" name="glossary" accept=".csv">
-              <small>ملف CSV بأعمدة source وtarget وnote لتثبيت ترجمة المصطلحات.</small>
-            </label>
-          </section>
+          <details class="advanced" id="advanced">
+            <summary>إعدادات متقدمة</summary>
+            <div class="advanced-body">
+              <div class="field">
+                <span class="label" id="prov-label">المترجم</span>
+                <div class="providers" id="providers" role="radiogroup" aria-labelledby="prov-label"></div>
+              </div>
+              <label class="field">
+                <span class="label">النموذج</span>
+                <input type="text" id="model" name="model" dir="ltr" autocomplete="off" spellcheck="false">
+                <small id="model-hint"></small>
+              </label>
+              <label class="field">
+                <span class="label">نموذج التفريغ</span>
+                <select id="whisper_model" name="whisper_model" dir="ltr"></select>
+                <small>تضبطه الدقة تلقائيًا، ويمكنك تغييره هنا.</small>
+              </label>
+              <label class="switch">
+                <input type="checkbox" id="align" name="align" role="switch" checked>
+                <span class="track" aria-hidden="true"></span>
+                <span class="switch-text">توقيت دقيق للكلمات<small id="align-hint">أدق في التوقيت وأبطأ.</small></span>
+              </label>
+              <label class="switch">
+                <input type="checkbox" id="local" name="local" role="switch">
+                <span class="track" aria-hidden="true"></span>
+                <span class="switch-text">الترجمة على جهازي فقط<small>لا يغادر شيء جهازك. أبطأ وأقل دقة.</small></span>
+              </label>
+              <div class="field">
+                <span class="label">قائمة مصطلحات <span class="opt">اختياري</span></span>
+                <input type="file" id="glossary" name="glossary" accept=".csv">
+                <small>لتثبيت ترجمة كلمات معيّنة. <a href="#" id="glossary-template">نزّل نموذجًا جاهزًا</a> واملأه في Excel.</small>
+              </div>
+            </div>
+          </details>
         </fieldset>
 
         <div class="submit">
           <button type="submit" id="run" class="button primary big">أنشئ الترجمة العربية</button>
           <p class="form-error" id="form-error" role="alert" hidden></p>
-          <p class="fine">مسودة لمترجم يراجعها، وليست ترجمة نهائية.</p>
+          <p class="fine" id="fine">الناتج مسودة تراجعها قبل النشر.</p>
         </div>
       </form>
     </aside>
@@ -107,8 +114,9 @@
         </ol>
         <div class="error-box" id="error-box" role="alert" hidden>
           <p class="error-title">لم تكتمل الترجمة</p>
-          <pre class="error-text" id="error-text" dir="auto"></pre>
-          <p class="muted">عدّل الإعدادات في اللوحة وحاول مرة أخرى.</p>
+          <p id="error-friendly"></p>
+          <details class="error-details"><summary>التفاصيل التقنية</summary>
+            <pre class="error-text" id="error-text" dir="auto"></pre></details>
         </div>
       </section>
 
@@ -152,6 +160,11 @@
 
             <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" class="tabpanel" hidden>
               <ul class="files" id="files"></ul>
+              <details class="tech" id="tech">
+                <summary>تفاصيل تقنية</summary>
+                <dl class="tech-list" id="tech-list"></dl>
+                <ul class="files" id="tech-files"></ul>
+              </details>
               <section class="export">
                 <h3>مقطع بترجمة محروقة</h3>
                 <p class="muted">تُكتب الترجمة على الصورة نفسها، فيراها أي أحد دون ملف SRT.</p>

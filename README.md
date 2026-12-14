@@ -5,6 +5,13 @@
 Turns a video with English speech into a timed Arabic subtitle file (`.srt`) as **a first
 draft that saves a professional translator time**, not a replacement for the translator.
 
+Machine subtitles fail in two quiet ways: lines that are too long to read in the time
+they are on screen, and lines where the speech recognition or the translation guessed.
+This pipeline keeps every line within reading speed and puts the lines it is least sure
+of at the top of a review list, so the translator spends their time where it matters.
+
+![Upload a video, translate, then review and edit the flagged lines](docs/demo.gif)
+
 ```
 video → FFmpeg (mono 16 kHz) → faster-whisper (VAD, word timestamps, confidence)
       → WhisperX word alignment (optional; per-segment fallback)
@@ -52,11 +59,22 @@ subpipe ui            # http://127.0.0.1:7860
 ```
 
 A hand-built Arabic (right-to-left) workspace served by a small FastAPI app, with no UI
-framework and nothing loaded from the internet. Pick a video, choose who translates, and
-watch each stage as it runs. The result opens like a subtitle editor: the video plays with
-the Arabic draft on it, and beside it the lines that need review, riskiest first, each with
-its English source and the reason it was flagged. Click a line to play it in place. The
-files tab has the downloads and can burn the subtitles into a clip.
+framework and nothing loaded from the internet. Pick a video, choose a precision level
+(fast, balanced or most accurate, which sets the Whisper model and word alignment) and
+press translate. Provider, model, glossary and local-only mode sit under advanced settings.
+
+The result opens like a subtitle editor: the video plays with the Arabic draft on it, and
+beside it the lines that need review, riskiest first, each with its English source and
+the reason it was flagged (the model's notes on uncertain lines are written in Arabic).
+Click a line to play it in place, edit its text with a live character and reading-speed
+meter, or mark it as checked. Each save rewrites `output.ar.srt` and the review reports,
+so the download button always gives the edited file.
+
+| New job | Review and edit |
+|---|---|
+| ![New job](docs/new-job.png) | ![Editor](docs/editor.png) |
+
+Screenshots use a generated test video and sample lines.
 
 The page uses IBM Plex Sans Arabic, bundled under the SIL Open Font License
 (`src/subpipe/web/static/fonts/OFL.txt`).
@@ -76,13 +94,14 @@ The same JSON endpoints work without the page:
 | POST | `/api/jobs/{id}/preview` | `{"start": 0, "duration": 60}` burns a preview window |
 | GET | `/api/jobs/{id}/media` | The uploaded video, with range requests for seeking |
 | GET | `/api/jobs/{id}/subtitles.vtt` | The Arabic draft as WebVTT for the player |
+| PATCH | `/api/jobs/{id}/subtitles/{index}` | `{"text": "..."}` edits a line, `{"reviewed": true}` marks it checked; rewrites the SRT and reports |
 | GET | `/api/jobs/{id}/files/{name}` | Download `output.ar.srt`, `source.en.srt`, the reports, the log or the preview |
 
 ## Docker
 
 ```bash
 docker build -t subpipe .
-docker run --rm -p 7860:7860 --env-file .env -v subpipe-models:/home/app/.cache subpipe
+docker run --rm -p 127.0.0.1:7860:7860 --env-file .env -v subpipe-models:/home/app/.cache subpipe
 ```
 
 The image has FFmpeg and Noto fonts, runs as a non-root user and starts the web UI.
@@ -191,4 +210,5 @@ plus a Docker build, on every push.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). The bundled IBM Plex Sans Arabic font is under the SIL Open
+Font License.

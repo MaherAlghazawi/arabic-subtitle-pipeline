@@ -26,9 +26,11 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from subpipe.arabic import RLM, add_rlm, arabic_punctuation
 from subpipe.config import Settings, has_key
-from subpipe.models import RULE_FLAGS
+from subpipe.models import RULE_FLAGS, Flag, Subtitle
 from subpipe.report import ranked, risk
+from subpipe.segment import SegmentationRules, check_rules
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,10 @@ class Job:
     error: str | None = None
     summary: dict | None = None
     rows: list[dict] = field(default_factory=list)
+    subs: list[Subtitle] = field(default_factory=list)
+    rules: SegmentationRules | None = None
+    edited: set[int] = field(default_factory=set)
+    reviewed: set[int] = field(default_factory=set)
     created: float = field(default_factory=time.time)
 
     def public(self) -> dict:
@@ -94,20 +100,28 @@ def summarize(log_data: dict, subs) -> dict:
     }
 
 
-def review_rows(subs) -> list[dict]:
-    return [
-        {
-            "index": s.index,
-            "start": round(s.start, 3),
-            "end": round(s.end, 3),
-            "risk": risk(s),
-            "flags": sorted({str(f) for f in s.flags}),
-            "source": s.source_text,
-            "translation": s.text.replace("‏", ""),
-            "notes": s.notes,
-        }
-        for s in ranked(subs)
-    ]
+# Flags about meaning. A reviewer who edits a line, or marks it reviewed, has dealt
+# with them; layout and timing flags are checked again instead.
+MEANING_FLAGS = {Flag.LOW_ASR_CONFIDENCE, Flag.LLM_UNCERTAIN, Flag.GLOSSARY_MISS}
+
+
+def review_row(s, edited: set[int] = frozenset(), reviewed: set[int] = frozenset()) -> dict:
+    return {
+        "index": s.index,
+        "start": round(s.start, 3),
+        "end": round(s.end, 3),
+        "risk": risk(s),
+        "flags": sorted({str(f) for f in s.flags}),
+        "source": s.source_text,
+        "translation": s.text.replace(RLM, ""),
+        "notes": s.notes,
+        "edited": s.index in edited,
+        "reviewed": s.index in reviewed,
+    }
+
+
+def review_rows(subs, edited: set[int] = frozenset(), reviewed: set[int] = frozenset()):
+    return [review_row(s, edited, reviewed) for s in ranked(subs)]
 
 
 def ollama_running(host: str, timeout: float = 0.5) -> bool:
@@ -145,6 +159,11 @@ def srt_to_vtt(text: str) -> str:
     return "WEBVTT\n\n" + body.lstrip("\ufeff")
 
 
+class SubtitleEdit(BaseModel):
+    text: str | None = Field(None, max_length=500)
+    reviewed: bool | None = None
+
+
 class PreviewRequest(BaseModel):
     start: float = Field(0.0, ge=0)
     duration: float = Field(60.0, gt=0, le=600)
@@ -175,6 +194,8 @@ def create_app(work_root: Path | None = None) -> FastAPI:
         try:
             result = run_pipeline(job.video, job.dir, settings, provider, on_stage=on_stage)
             log_data = json.loads(result.log_path.read_text(encoding="utf-8"))
+            job.subs = result.subtitles
+            job.rules = settings.rules()
             job.summary = summarize(log_data, result.subtitles)
             job.rows = review_rows(result.subtitles)
             job.status = "done"
@@ -260,6 +281,51 @@ def create_app(work_root: Path | None = None) -> FastAPI:
         if data["status"] in ("queued", "running"):
             data["rows"] = []
         return data
+
+    @app.patch("/api/jobs/{job_id}/subtitles/{index}")
+    def edit_subtitle(job_id: str, index: int, edit: SubtitleEdit) -> dict:
+        """Save a reviewer's change to one line and rewrite the .srt and reports."""
+        from subpipe import report
+        from subpipe.srt_io import write_subtitles
+
+        job = get_job(job_id)
+        if job.status != "done":
+            raise HTTPException(409, "انتظر حتى تنتهي الترجمة.")
+        pos = next((i for i, s in enumerate(job.subs) if s.index == index), None)
+        if pos is None:
+            raise HTTPException(404, "لا يوجد سطر بهذا الرقم.")
+        sub = job.subs[pos]
+        rules = job.rules or SegmentationRules()
+        with lock:
+            if edit.text is not None:
+                lines = [ln.replace(RLM, "").strip() for ln in edit.text.splitlines()]
+                lines = [arabic_punctuation(ln) for ln in lines if ln]
+                if not lines:
+                    raise HTTPException(400, "السطر فارغ. اكتب الترجمة أو تراجع عن التعديل.")
+                if rules.insert_rlm:
+                    lines = [add_rlm(ln) for ln in lines]
+                sub.lines = lines
+                job.edited.add(index)
+            if edit.text is not None or edit.reviewed:
+                job.reviewed.add(index)
+                sub.flags = [f for f in sub.flags if f not in MEANING_FLAGS]
+            elif edit.reviewed is False:
+                job.reviewed.discard(index)
+            nxt = job.subs[pos + 1] if pos + 1 < len(job.subs) else None
+            sub.flags = [f for f in sub.flags if f not in RULE_FLAGS]
+            sub.flags += check_rules(sub, nxt, rules)
+            write_subtitles(job.subs, job.dir / "output.ar.srt")
+            report.write_markdown(job.subs, job.dir / "review_report.md")
+            report.write_csv(job.subs, job.dir / "review_report.csv")
+            job.rows = review_rows(job.subs, job.edited, job.reviewed)
+            if job.summary is not None:
+                job.summary["flagged"] = sum(1 for s in job.subs if s.flags)
+                job.summary["edited"] = len(job.edited)
+        return {
+            "row": review_row(sub, job.edited, job.reviewed),
+            "flagged": job.summary["flagged"] if job.summary else None,
+            "edited": len(job.edited),
+        }
 
     @app.post("/api/jobs/{job_id}/preview")
     def make_preview(job_id: str, req: PreviewRequest) -> dict:

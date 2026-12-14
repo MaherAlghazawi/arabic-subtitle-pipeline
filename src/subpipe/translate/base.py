@@ -63,6 +63,7 @@ class Translator(ABC):
         price: tuple[float, float] | None = None,
         glossary: Glossary | None = None,
         max_chars: int = 84,
+        max_cps: float = 17.0,
     ) -> None:
         if not model:
             raise TranslationError(f"No model configured for provider '{self.provider}'.")
@@ -76,6 +77,7 @@ class Translator(ABC):
         self.price = price
         self.glossary = glossary or Glossary()
         self.max_chars = max_chars
+        self.max_cps = max_cps
         self.stats = TranslationStats()
 
     @abstractmethod
@@ -111,7 +113,9 @@ class Translator(ABC):
         after: list[Segment],
     ) -> TranslationBatch:
         terms = self.glossary.matching([s.text for s in [*before, *batch, *after]])
-        user = user_prompt(batch, before, after, terms)
+        user = user_prompt(
+            batch, before, after, terms, max_cps=self.max_cps, max_chars=self.max_chars
+        )
         key = TranslationCache.key(self.provider, self.model, system, user)
         if self.cache is not None:
             cached = self.cache.get(key)

@@ -19,10 +19,12 @@ translate them and do not include them in the output.
 term appears. A target equal to the source means keep it unchanged.
 - Keep names, pronouns, gender agreement and tone consistent with the context.
 - Subtitles are read quickly: write natural, concise language, not a word-for-word \
-rendering. Aim for no more than {max_chars} characters per line item where the meaning allows.
+rendering. Each line under "translate" has "max_chars", the most characters a viewer can \
+read in the time that line is on screen. Stay within it: shorten, drop filler and repeated \
+words, and keep the meaning. Never exceed {max_chars} characters.
 - Set "uncertain" to true when a line has an idiom, wordplay, slang, a cultural reference, \
 an unclear technical term, or an ambiguous speaker or referent, and give a short reason in \
-"note" (in English).
+"note", written in {target} for the reviewer.
 - Return only JSON matching the required schema."""
 
 
@@ -30,11 +32,21 @@ def system_prompt(source_lang: str, target_lang: str, max_chars: int = 84) -> st
     return SYSTEM_TEMPLATE.format(source=source_lang, target=target_lang, max_chars=max_chars)
 
 
+def char_budget(segment: Segment, max_cps: float, max_chars: int) -> int:
+    """Characters a viewer can read while the line is on screen, capped at what fits
+    on the screen. Never below 8, so very short lines still say something."""
+    duration = max(segment.end - segment.start, 0.0)
+    return max(8, min(max_chars, int(duration * max_cps)))
+
+
 def user_prompt(
     batch: list[Segment],
     before: list[Segment],
     after: list[Segment],
     glossary: list[GlossaryEntry] | None = None,
+    *,
+    max_cps: float = 17.0,
+    max_chars: int = 84,
 ) -> str:
     payload: dict = {}
     if glossary:
@@ -43,6 +55,8 @@ def user_prompt(
             for e in glossary
         ]
     payload["context_before"] = [{"id": s.id, "text": s.text} for s in before]
-    payload["translate"] = [{"id": s.id, "text": s.text} for s in batch]
+    payload["translate"] = [
+        {"id": s.id, "text": s.text, "max_chars": char_budget(s, max_cps, max_chars)} for s in batch
+    ]
     payload["context_after"] = [{"id": s.id, "text": s.text} for s in after]
     return json.dumps(payload, ensure_ascii=False, indent=1)

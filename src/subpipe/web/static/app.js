@@ -24,14 +24,41 @@ const FLAG_LABELS = {
 // Flags about meaning (worth reading closely) versus layout and timing.
 const MEANING_FLAGS = new Set(["low_asr_confidence", "llm_uncertain", "glossary_miss"]);
 
-const FILE_LABELS = {
-  "output.ar.srt": ["الترجمة العربية", "ملف SRT لأي مشغّل أو محرر ترجمة"],
-  "source.en.srt": ["النص الإنجليزي", "التفريغ الأصلي بتوقيته"],
-  "review_report.md": ["تقرير المراجعة", "الأسطر المشكوك فيها أولًا"],
-  "review_report.csv": ["تقرير المراجعة كجدول", "يفتح في Excel"],
-  "run_log.json": ["سجل التشغيل", "الأوقات والتكلفة وعدد الرموز"],
+const FLAG_HELP = {
+  low_asr_confidence: "قد يكون الكلام الإنجليزي سُمع خطأ. استمع للمقطع.",
+  llm_uncertain: "في السطر تعبير أو مصطلح قد يُفهم بأكثر من معنى.",
+  glossary_miss: "لم تُستخدم ترجمة المصطلح كما في قائمتك.",
+  alignment_fallback: "توقيت هذا السطر تقريبي.",
+  timing_estimated: "قُسّمت الجملة على أكثر من سطر وقُدّر توقيت كل جزء.",
+  line_too_long: "السطر أطول من 42 حرفًا.",
+  too_many_lines: "الترجمة أكثر من سطرين على الشاشة.",
+  reading_speed: "النص أطول مما يُقرأ في مدة ظهوره. اختصره.",
+  too_short: "يظهر أقل من ثانية.",
+  too_long: "يظهر أكثر من 7 ثوانٍ.",
+  gap_too_small: "يلتصق بالسطر التالي دون فاصل.",
+};
+
+// Files most people need; the rest sit under the technical details.
+const MAIN_FILES = {
+  "output.ar.srt": ["الترجمة العربية", "ملف SRT يعمل في أي مشغّل فيديو أو محرر ترجمة"],
+  "review_report.csv": ["تقرير المراجعة", "جدول يفتح في Excel، الأسطر المشكوك فيها أولًا"],
   "preview.mp4": ["مقطع بترجمة محروقة", "آخر مقطع أنشأته"],
 };
+const TECH_FILES = {
+  "source.en.srt": "النص الإنجليزي بتوقيته",
+  "review_report.md": "تقرير المراجعة كنص",
+  "run_log.json": "سجل التشغيل",
+};
+
+const PRESETS = {
+  fast: { whisper: "base", align: false, hint: "الأسرع، ويناسب الكلام الواضح." },
+  balanced: { whisper: "small", align: true, hint: "مناسب لمعظم المقاطع. دقيقة من الفيديو تستغرق نحو دقيقة." },
+  best: { whisper: "medium", align: true, hint: "للكلام السريع أو الضوضاء. أبطأ بمرتين تقريبًا." },
+};
+
+const GLOSSARY_TEMPLATE = "source,target,note\nlathe,مخرطة,\ntorque wrench,مفتاح عزم,\n";
+
+const MAX_LINE = 42;
 
 const STAGE_ORDER = ["audio", "transcribe", "align", "translate", "subtitles"];
 const STAGE_TEXT = {
@@ -50,6 +77,7 @@ let pollTimer = null;
 let clock = null;
 let startedAt = 0;
 let cueEnd = null;
+let editing = null;
 
 /* ---------- helpers ---------- */
 
@@ -138,8 +166,8 @@ function buildProviders() {
     });
     input.addEventListener("change", updateModelHint);
     const state = p.ready
-      ? el("span", { class: "p-state ready" }, p.id === "ollama" ? "يعمل" : "المفتاح موجود")
-      : el("span", { class: "p-state missing" }, p.id === "ollama" ? "غير مشغّل" : "لا يوجد مفتاح");
+      ? el("span", { class: "p-state ready" }, "جاهز")
+      : el("span", { class: "p-state missing" }, p.id === "ollama" ? "غير مثبّت" : "غير مضبوط");
     box.append(
       el(
         "label",
@@ -168,6 +196,20 @@ function updateModelHint() {
   $("model").placeholder = p && p.model ? p.model : "";
   $("model-hint").textContent =
     p && p.model ? `اتركه فارغًا لاستخدام ${p.model}.` : "اكتب اسم النموذج.";
+  const anyReady = config.providers.some((x) => x.ready);
+  const fine = $("fine");
+  fine.classList.toggle("warn", !anyReady);
+  fine.textContent = anyReady
+    ? `الناتج مسودة تراجعها قبل النشر. يعمل على جهازك، النسخة ${config.version || ""}.`
+    : "لم يُضبط مفتاح الترجمة بعد. أضف ANTHROPIC_API_KEY إلى ملف ‎.env‎ في مجلد المشروع ثم أعد التشغيل.";
+}
+
+function applyPreset() {
+  const name = document.querySelector('input[name="preset"]:checked').value;
+  const preset = PRESETS[name];
+  $("preset-hint").textContent = preset.hint;
+  if (config.whisper_models.includes(preset.whisper)) $("whisper_model").value = preset.whisper;
+  if (!$("align").disabled) $("align").checked = preset.align;
 }
 
 function buildWhisper() {
@@ -179,7 +221,7 @@ function buildWhisper() {
   if (!config.align_available) {
     $("align").checked = false;
     $("align").disabled = true;
-    $("align-hint").textContent = "غير مثبّت على هذا الجهاز. ثبّته بـ pip install -e \".[align]\".";
+    $("align").closest(".switch").hidden = true;
   }
 }
 
@@ -310,6 +352,7 @@ async function poll() {
   if (job.status === "error") {
     setView("setup");
     setCue("لم تكتمل الترجمة", job.name);
+    $("error-friendly").textContent = friendlyError(job.error || "");
     $("error-text").textContent = job.error;
     $("error-box").hidden = false;
     for (const li of $("stages").children) {
@@ -318,6 +361,21 @@ async function poll() {
     return;
   }
   renderDone();
+}
+
+function friendlyError(raw) {
+  const t = raw.toLowerCase();
+  if (t.includes("no speech")) return "لم نجد كلامًا في هذا الملف. تأكد أن فيه كلامًا إنجليزيًا مسموعًا.";
+  if (t.includes("authentication") || t.includes("api key") || t.includes("401"))
+    return "مفتاح الترجمة غير صالح أو منتهي. تحقق منه في ملف ‎.env‎ ثم أعد التشغيل.";
+  if (t.includes("rate") && t.includes("limit")) return "خدمة الترجمة مشغولة الآن. انتظر دقيقة وحاول مرة أخرى.";
+  if (t.includes("credit") || t.includes("billing") || t.includes("quota"))
+    return "رصيد حساب الترجمة لا يكفي. اشحن الرصيد ثم حاول مرة أخرى.";
+  if (t.includes("ffmpeg") || t.includes("invalid data") || t.includes("could not") || t.includes("moov"))
+    return "تعذّرت قراءة الملف. تأكد أنه فيديو أو ملف صوتي سليم.";
+  if (t.includes("connect") || t.includes("timeout") || t.includes("network"))
+    return "تعذّر الاتصال بخدمة الترجمة. تحقق من الإنترنت وحاول مرة أخرى.";
+  return "حدث خطأ أثناء العمل. حاول مرة أخرى، وإن تكرر فأرسل التفاصيل التقنية أدناه.";
 }
 
 /* ---------- result ---------- */
@@ -329,10 +387,8 @@ function renderDone() {
 
   $("job-name").textContent = job.name;
   const who = PROVIDERS[s.provider] ? PROVIDERS[s.provider].name : s.provider;
-  const parts = [`ترجمها ${who}`];
-  if (s.model) parts.push(`بالنموذج ${s.model}`);
-  if (s.media_duration_s) parts.push(`لفيديو مدته ${clockText(s.media_duration_s)}`);
-  $("job-sub").textContent = parts.join(" ");
+  const length = s.media_duration_s ? ` لفيديو مدته ${clockText(s.media_duration_s)}` : "";
+  $("job-sub").textContent = `ترجمها ${who}${length}، وانتهت في ${clockText(s.total_s || 0)}`;
 
   const stats = $("stats");
   stats.replaceChildren();
@@ -340,10 +396,25 @@ function renderDone() {
     stats.append(el("div", { class: cls || null }, el("dt", {}, label), el("dd", {}, value)));
   add(arNum.format(s.subtitles), "سطر ترجمة");
   add(arNum.format(s.flagged), "تحتاج مراجعة", s.flagged ? "warn" : null);
-  add(clockText(s.total_s || 0), "وقت المعالجة");
-  add(money(s.cost_usd), "التكلفة");
+  add(arNum.format(s.edited || 0), "عدّلتها");
+  for (const div of stats.children) div.querySelector("dd").id = "";
+  stats.children[1].querySelector("dd").id = "stat-flagged";
+  stats.children[2].querySelector("dd").id = "stat-edited";
 
-  $("dl-srt").href = `/api/jobs/${job.id}/files/output.ar.srt`;
+  const tech = $("tech-list");
+  tech.replaceChildren();
+  const fact = (label, value) => {
+    if (value === null || value === undefined || value === "") return;
+    tech.append(el("dt", {}, label), el("dd", {}, value));
+  };
+  fact("المزوّد", who);
+  fact("النموذج", s.model);
+  fact("التكلفة", money(s.cost_usd));
+  if (s.tokens) fact("الرموز", `${arNum.format(s.tokens.input_tokens || 0)} دخل، ${arNum.format(s.tokens.output_tokens || 0)} خرج`);
+  if (s.real_time_factor) fact("زمن المعالجة إلى مدة الفيديو", arNum.format(s.real_time_factor));
+  if (s.alignment) fact("توقيت الكلمات الدقيق", s.alignment === "disabled" ? "معطّل" : "مفعّل");
+
+  refreshSrtLink();
   $("count-flagged").textContent = arNum.format(s.flagged);
   $("count-all").textContent = arNum.format(s.subtitles);
   document.querySelector('input[name="view"][value="flagged"]').checked = s.flagged > 0;
@@ -356,6 +427,10 @@ function renderDone() {
   selectTab($("tab-review"), false);
 }
 
+function refreshSrtLink() {
+  $("dl-srt").href = `/api/jobs/${job.id}/files/output.ar.srt?v=${Date.now()}`;
+}
+
 function setupPlayer() {
   const video = $("player");
   video.pause();
@@ -363,17 +438,7 @@ function setupPlayer() {
   $("player-msg").hidden = true;
   $("now-line").textContent = "";
   video.src = `/api/jobs/${job.id}/media`;
-  const track = el("track", {
-    kind: "subtitles",
-    srclang: "ar",
-    label: "العربية",
-    src: `/api/jobs/${job.id}/subtitles.vtt`,
-    default: true,
-  });
-  video.append(track);
-  track.addEventListener("load", () => {
-    track.track.mode = "showing";
-  });
+  loadTrack();
   video.onerror = () => {
     $("player-msg").hidden = false;
   };
@@ -384,6 +449,22 @@ function setupPlayer() {
     }
     highlightPlaying(video.currentTime);
   };
+}
+
+function loadTrack() {
+  const video = $("player");
+  for (const old of video.querySelectorAll("track")) old.remove();
+  const track = el("track", {
+    kind: "subtitles",
+    srclang: "ar",
+    label: "العربية",
+    src: `/api/jobs/${job.id}/subtitles.vtt?v=${Date.now()}`,
+    default: true,
+  });
+  video.append(track);
+  track.addEventListener("load", () => {
+    for (const t of video.textTracks) t.mode = t === track.track ? "showing" : "disabled";
+  });
 }
 
 function highlightPlaying(t) {
@@ -399,6 +480,7 @@ function highlightPlaying(t) {
 }
 
 function playCue(r) {
+  if (editing !== null) return;
   const video = $("player");
   if (!$("player-msg").hidden) return;
   video.currentTime = r.start + 0.01;
@@ -419,9 +501,15 @@ function noteLines(notes) {
   return out;
 }
 
+function shortTime(t) {
+  const s = Math.floor(t);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 function renderCues() {
   const list = $("review");
   list.replaceChildren();
+  editing = null;
   const view = document.querySelector('input[name="view"]:checked').value;
   const rows =
     view === "flagged"
@@ -429,75 +517,196 @@ function renderCues() {
       : [...job.rows].sort((a, b) => a.start - b.start);
   $("list-hint").textContent =
     view === "flagged"
-      ? "مرتبة من الأخطر إلى الأقل. الأحمر يمس المعنى، والبني يمس الطول أو التوقيت."
-      : "بترتيب ظهورها في الفيديو.";
+      ? "الأهم أولًا. الأحمر يمس المعنى، والبني يمس الطول أو التوقيت. اضغط سطرًا لتشاهده، أو «تعديل» لتصححه."
+      : "بترتيب ظهورها في الفيديو. اضغط سطرًا لتشاهده، أو «تعديل» لتصححه.";
   if (!rows.length) {
     list.append(
       el(
         "li",
         { class: "empty-list" },
         el("b", {}, "لا توجد أسطر تحتاج مراجعة"),
-        "كل الأسطر ضمن القواعد. اختر «كل الأسطر» لقراءة الترجمة كاملة.",
+        "اختر «كل الأسطر» لقراءة الترجمة كاملة.",
       ),
     );
     return;
   }
-  for (const r of rows) {
-    const meaning = r.flags.some((f) => MEANING_FLAGS.has(f));
-    const level = meaning ? "r-high" : r.flags.length ? "r-mid" : "";
-    const chips = r.flags.length
-      ? el(
-          "ul",
-          { class: "chips" },
-          r.flags.map((f) =>
-            el("li", { class: "chip " + (MEANING_FLAGS.has(f) ? "c-high" : "c-mid") }, FLAG_LABELS[f] || f),
-          ),
-        )
-      : null;
-    const li = el(
-      "li",
-      {
-        class: `cue ${level}`,
-        tabindex: "0",
-        "data-start": r.start,
-        "data-end": r.end,
-        "aria-label": `السطر ${r.index}، ${timecode(r.start)}`,
-      },
-      el("p", { class: "tc", dir: "ltr" }, el("b", {}, `#${r.index}`), el("span", {}, timecode(r.start))),
-      el("p", { class: "ar", dir: "rtl" }, r.translation),
-      el("p", { class: "en", dir: "ltr", lang: "en" }, r.source),
-      chips,
-      noteLines(r.notes),
-    );
-    li.addEventListener("click", () => playCue(r));
-    li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        playCue(r);
-      }
-    });
-    list.append(li);
-  }
+  for (const r of rows) list.append(cueRow(r));
   highlightPlaying($("player").currentTime || 0);
+}
+
+function cueRow(r) {
+  const meaning = r.flags.some((f) => MEANING_FLAGS.has(f));
+  const level = meaning ? "r-high" : r.flags.length ? "r-mid" : "";
+  const chips = r.flags.length
+    ? el(
+        "ul",
+        { class: "chips" },
+        r.flags.map((f) =>
+          el(
+            "li",
+            { class: "chip " + (MEANING_FLAGS.has(f) ? "c-high" : "c-mid"), title: FLAG_HELP[f] || "" },
+            FLAG_LABELS[f] || f,
+          ),
+        ),
+      )
+    : null;
+  const status = r.edited
+    ? el("span", { class: "badge" }, "عدّلته")
+    : r.reviewed
+      ? el("span", { class: "badge" }, "راجعته")
+      : null;
+  const actions = el(
+    "div",
+    { class: "cue-actions" },
+    el("button", { type: "button", class: "link", "data-act": "edit" }, "تعديل"),
+    meaning && !r.reviewed
+      ? el("button", { type: "button", class: "link", "data-act": "ok" }, "الترجمة سليمة")
+      : null,
+  );
+  const li = el(
+    "li",
+    {
+      class: `cue ${level}`,
+      tabindex: "0",
+      "data-index": r.index,
+      "data-start": r.start,
+      "data-end": r.end,
+      "aria-label": `السطر عند ${shortTime(r.start)}`,
+    },
+    el("p", { class: "tc", dir: "ltr" }, shortTime(r.start), status),
+    el("p", { class: "ar", dir: "rtl" }, r.translation),
+    el("p", { class: "en", dir: "ltr", lang: "en" }, r.source),
+    chips,
+    noteLines(r.notes),
+    actions,
+  );
+  li.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-act]");
+    if (act) {
+      e.stopPropagation();
+      if (act.dataset.act === "edit") startEdit(li, r);
+      if (act.dataset.act === "ok") saveEdit(li, r, { reviewed: true });
+      return;
+    }
+    if (!e.target.closest(".editor-box")) playCue(r);
+  });
+  li.addEventListener("keydown", (e) => {
+    if (e.target !== li) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      playCue(r);
+    }
+  });
+  return li;
+}
+
+function lineStats(text, r) {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const longest = Math.max(0, ...lines.map((l) => [...l.trim()].length));
+  const chars = lines.reduce((n, l) => n + [...l.trim()].length, 0);
+  const seconds = Math.max(r.end - r.start, 0.001);
+  const cps = chars / seconds;
+  const maxCps = (config.rules && config.rules.max_cps) || 17;
+  const parts = [];
+  parts.push(`أطول سطر ${arNum.format(longest)} من ${arNum.format(MAX_LINE)} حرفًا`);
+  parts.push(cps > maxCps ? "سريع القراءة، اختصره" : "سرعة القراءة مناسبة");
+  if (lines.length > 2) parts.push("أكثر من سطرين");
+  return { text: parts.join("، "), bad: longest > MAX_LINE || cps > maxCps || lines.length > 2 };
+}
+
+function startEdit(li, r) {
+  if (editing !== null) return;
+  editing = r.index;
+  $("player").pause();
+  const box = el("div", { class: "editor-box" });
+  const area = el("textarea", { dir: "rtl", rows: "2", "aria-label": "الترجمة" });
+  area.value = r.translation;
+  const meter = el("p", { class: "meter", "aria-live": "polite" });
+  const update = () => {
+    const st = lineStats(area.value, r);
+    meter.textContent = st.text;
+    meter.classList.toggle("bad", st.bad);
+  };
+  area.addEventListener("input", update);
+  update();
+  const save = el("button", { type: "button", class: "button primary small" }, "احفظ");
+  const cancel = el("button", { type: "button", class: "button small" }, "إلغاء");
+  save.addEventListener("click", () => saveEdit(li, r, { text: area.value }));
+  cancel.addEventListener("click", () => {
+    editing = null;
+    li.replaceWith(cueRow(r));
+  });
+  area.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") cancel.click();
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save.click();
+  });
+  box.append(area, meter, el("div", { class: "editor-actions" }, save, cancel));
+  li.querySelector(".ar").replaceWith(box);
+  const actions = li.querySelector(".cue-actions");
+  if (actions) actions.remove();
+  li.classList.add("is-editing");
+  area.focus();
+}
+
+async function saveEdit(li, r, body) {
+  try {
+    const res = await api(`/api/jobs/${job.id}/subtitles/${r.index}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const i = job.rows.findIndex((x) => x.index === r.index);
+    if (i >= 0) job.rows[i] = res.row;
+    job.summary.flagged = res.flagged;
+    job.summary.edited = res.edited;
+    $("stat-flagged").textContent = arNum.format(res.flagged);
+    $("stat-edited").textContent = arNum.format(res.edited);
+    $("count-flagged").textContent = arNum.format(res.flagged);
+    editing = null;
+    li.replaceWith(cueRow(res.row));
+    loadTrack();
+    refreshSrtLink();
+  } catch (err) {
+    const meter = li.querySelector(".meter");
+    if (meter) {
+      meter.textContent = err.message;
+      meter.classList.add("bad");
+    }
+  }
+}
+
+function fileLink(name, label = "تنزيل") {
+  return el(
+    "a",
+    { class: "button", href: `/api/jobs/${job.id}/files/${name}?v=${Date.now()}`, download: true },
+    label,
+  );
 }
 
 function renderFiles() {
   const list = $("files");
   list.replaceChildren();
-  for (const name of job.files) {
-    const [title, desc] = FILE_LABELS[name] || [name, ""];
+  for (const [name, [title, desc]] of Object.entries(MAIN_FILES)) {
+    if (!job.files.includes(name)) continue;
     list.append(
       el(
         "li",
         {},
-        el(
-          "div",
-          {},
-          el("span", { class: "f-name" }, title),
-          el("span", { class: "f-desc" }, desc),
-          el("span", { class: "f-file", dir: "ltr" }, name),
-        ),
-        el("a", { class: "button", href: `/api/jobs/${job.id}/files/${name}`, download: true }, "تنزيل"),
+        el("div", {}, el("span", { class: "f-name" }, title), el("span", { class: "f-desc" }, desc)),
+        fileLink(name),
+      ),
+    );
+  }
+  const tech = $("tech-files");
+  tech.replaceChildren();
+  for (const [name, desc] of Object.entries(TECH_FILES)) {
+    if (!job.files.includes(name)) continue;
+    tech.append(
+      el(
+        "li",
+        {},
+        el("div", {}, el("span", { class: "f-name" }, desc), el("span", { class: "f-file", dir: "ltr" }, name)),
+        fileLink(name),
       ),
     );
   }
@@ -577,18 +786,28 @@ async function init() {
   document.querySelectorAll('input[name="view"]').forEach((r) => r.addEventListener("change", renderCues));
   $("pv-run").addEventListener("click", makePreview);
   $("new-job").addEventListener("click", newJob);
-  api("/api/meta")
-    .then((m) => ($("version").textContent = `v${m.version}`))
-    .catch(() => {});
+  document.querySelectorAll('input[name="preset"]').forEach((r) => r.addEventListener("change", applyPreset));
+  $("glossary-template").addEventListener("click", (e) => {
+    e.preventDefault();
+    const blob = new Blob(["\ufeff" + GLOSSARY_TEMPLATE], { type: "text/csv;charset=utf-8" });
+    const a = el("a", { href: URL.createObjectURL(blob), download: "glossary.csv" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  });
   try {
     config = await api("/api/config");
+    const meta = await api("/api/meta").catch(() => ({}));
+    config.version = meta.version;
   } catch (err) {
     formError(err.message);
     $("run").disabled = true;
     return;
   }
-  buildProviders();
   buildWhisper();
+  buildProviders();
+  applyPreset();
+  if (!config.providers.some((p) => p.ready)) $("advanced").open = true;
 }
 
 init();

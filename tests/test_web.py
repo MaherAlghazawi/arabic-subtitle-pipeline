@@ -168,3 +168,42 @@ def test_srt_to_vtt():
 
     out = srt_to_vtt("\ufeff1\r\n00:00:01,500 --> 00:00:02,000\r\nمرحبًا, أهلًا\r\n")
     assert out == "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.000\nمرحبًا, أهلًا\n"
+
+
+@needs_ffmpeg
+def test_editing_a_line_rewrites_the_srt(client, tone_video, monkeypatch):
+    monkeypatch.setattr(pipeline, "transcribe", lambda wav, **kw: make_segments(5))
+    monkeypatch.setattr(pipeline, "make_translator", lambda s, p: FakeTranslator())
+    with tone_video.open("rb") as f:
+        r = client.post(
+            "/api/jobs",
+            files={"video": ("clip.mp4", f, "video/mp4")},
+            data={"align": "false"},
+        )
+    data = _wait(client, r.json()["id"])
+    assert data["status"] == "done", data["error"]
+    job = data["id"]
+    uncertain = next(row for row in data["rows"] if "llm_uncertain" in row["flags"])
+
+    ok = client.patch(f"/api/jobs/{job}/subtitles/{uncertain['index']}", json={"reviewed": True})
+    assert ok.status_code == 200
+    assert "llm_uncertain" not in ok.json()["row"]["flags"]
+    assert ok.json()["row"]["reviewed"] is True
+
+    first = data["rows"][0]["index"]
+    long_text = "كلمة " * 30
+    res = client.patch(f"/api/jobs/{job}/subtitles/{first}", json={"text": long_text})
+    assert res.status_code == 200
+    row = res.json()["row"]
+    assert row["edited"] is True and "line_too_long" in row["flags"]
+    assert res.json()["edited"] == 1
+
+    res = client.patch(f"/api/jobs/{job}/subtitles/{first}", json={"text": "سطر, قصير"})
+    assert "line_too_long" not in res.json()["row"]["flags"]
+    srt = client.get(f"/api/jobs/{job}/files/output.ar.srt").text
+    assert "‏سطر، قصير" in srt
+    assert "سطر، قصير" in client.get(f"/api/jobs/{job}/subtitles.vtt").text
+
+    blank = client.patch(f"/api/jobs/{job}/subtitles/{first}", json={"text": "  \n "})
+    assert blank.status_code == 400
+    assert client.patch(f"/api/jobs/{job}/subtitles/999", json={"text": "x"}).status_code == 404

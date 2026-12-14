@@ -82,3 +82,19 @@ def test_unknown_price_gives_no_cost():
     tr = FakeTranslator(batch_size=10)
     tr.translate(make_segments(3))
     assert tr.stats.cost_usd is None
+
+
+def test_prompt_gives_each_line_a_character_budget():
+    import json
+
+    from subpipe.models import Segment
+    from subpipe.translate.prompt import char_budget, system_prompt, user_prompt
+
+    short = Segment(id=1, start=0.0, end=1.0, text="Hi there, how are you doing today?")
+    long = Segment(id=2, start=1.0, end=9.0, text="A long line")
+    assert char_budget(short, 17.0, 84) == 17
+    assert char_budget(long, 17.0, 84) == 84
+    assert char_budget(Segment(id=3, start=0, end=0.1, text="x"), 17.0, 84) == 8
+    items = json.loads(user_prompt([short, long], [], [], max_cps=17.0, max_chars=84))["translate"]
+    assert [i["max_chars"] for i in items] == [17, 84]
+    assert "written in Modern Standard Arabic" in system_prompt("English", "Modern Standard Arabic")
