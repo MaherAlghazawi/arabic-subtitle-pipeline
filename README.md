@@ -1,16 +1,54 @@
 # Arabic Subtitle Pipeline
 
 [![CI](https://github.com/MaherAlghazawi/arabic-subtitle-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/MaherAlghazawi/arabic-subtitle-pipeline/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Turns a video with English speech into a timed Arabic subtitle file (`.srt`) as **a first
 draft that saves a professional translator time**, not a replacement for the translator.
 
 Machine subtitles fail in two quiet ways: lines that are too long to read in the time
 they are on screen, and lines where the speech recognition or the translation guessed.
-This pipeline keeps every line within reading speed and puts the lines it is least sure
-of at the top of a review list, so the translator spends their time where it matters.
+This pipeline checks every line against professional subtitle rules and puts the lines it
+is least sure of at the top of a review list, so the translator spends their time where it
+matters.
 
 ![Upload a video, translate, then review and edit the flagged lines](docs/demo.gif)
+
+**At a glance** (one 3-minute clip, one run each; details and caveats under
+[Results](#results)):
+
+- With Claude Opus 5.5, 78.3% of subtitles break no rule; most of the rest are dense
+  narration flagged as too fast to read.
+- About 3 US cents per minute of video with Opus, under 0.1 cent with Haiku.
+- Runs on a CPU with no GPU; a fully local mode translates with Ollama and makes no
+  network calls.
+
+<div dir="rtl">
+
+**بالعربية:** أداة تحوّل فيديو بكلام إنجليزي إلى ملف ترجمة عربية مضبوط التوقيت، كمسودة أولى
+توفّر وقت المترجم المحترف. تفرّغ الكلام بـ Whisper، وتترجمه بنموذج لغوي يرى سياق الجمل
+المحيطة، وتطبّق قواعد الترجمة المرئية (طول السطر وسرعة القراءة واتجاه الكتابة من اليمين).
+ثم تعرض واجهة عربية فيها الفيديو بالترجمة، وبجانبه قائمة السطور التي تحتاج مراجعة مرتبة من
+الأخطر، ويمكن تعديل كل سطر وتنزيل الملف المعدَّل.
+
+</div>
+
+## Try it
+
+Requirements: Python 3.11+ and FFmpeg on PATH.
+
+```bash
+git clone https://github.com/MaherAlghazawi/arabic-subtitle-pipeline
+cd arabic-subtitle-pipeline
+pip install -e ".[all,ui]"
+cp .env.example .env        # add the API key for the provider you use
+subpipe ui                  # open http://127.0.0.1:7860
+```
+
+Or with Docker, see [Docker](#docker). For the command line, see [Command line](#command-line).
+
+## How it works
 
 ```
 video → FFmpeg (mono 16 kHz) → faster-whisper (VAD, word timestamps, confidence)
@@ -21,42 +59,7 @@ video → FFmpeg (mono 16 kHz) → faster-whisper (VAD, word timestamps, confide
       → output.ar.srt + review_report.md / .csv (riskiest lines first)
 ```
 
-## Quick start (local)
-
-Requirements: Python 3.11+, FFmpeg on PATH.
-
-```bash
-uv venv && uv pip install -e ".[all,dev]"
-cp .env.example .env        # add the API key for the provider you use
-subpipe transcribe clip.mp4 -o out/                    # speech-to-text only, no API calls
-subpipe run clip.mp4 -o out/ --provider anthropic      # full pipeline
-subpipe run clip.mp4 -o out/ --source-srt out/source.en.srt   # reuse a transcript
-```
-
-Outputs in `out/`:
-
-| File | Content |
-|---|---|
-| `output.ar.srt` | Arabic subtitles |
-| `source.en.srt` | Source transcript |
-| `review_report.md` / `.csv` | Every subtitle with flags, riskiest first |
-| `run_log.json` | Settings, timings, real-time factor, tokens, cost, flag counts |
-
-Options: `--glossary glossary.csv`, `--no-align`, `--no-rlm`, `--local`, `--char-budget`.
-
-Check the draft by eye with a burned-in preview (FFmpeg with libass renders Arabic
-right to left with joined letters):
-
-```bash
-subpipe preview clip.mp4 out/output.ar.srt -o out/preview.mp4 --start 0 --duration 60
-```
-
 ## Web UI
-
-```bash
-pip install -e ".[all,ui]"
-subpipe ui            # http://127.0.0.1:7860
-```
 
 A hand-built Arabic (right-to-left) workspace served by a small FastAPI app, with no UI
 framework and nothing loaded from the internet. Pick a video, choose a precision level
@@ -96,6 +99,34 @@ The same JSON endpoints work without the page:
 | GET | `/api/jobs/{id}/subtitles.vtt` | The Arabic draft as WebVTT for the player |
 | PATCH | `/api/jobs/{id}/subtitles/{index}` | `{"text": "..."}` edits a line, `{"reviewed": true}` marks it checked; rewrites the SRT and reports |
 | GET | `/api/jobs/{id}/files/{name}` | Download `output.ar.srt`, `source.en.srt`, the reports, the log or the preview |
+
+## Command line
+
+```bash
+uv venv && uv pip install -e ".[all,dev]"
+cp .env.example .env        # add the API key for the provider you use
+subpipe transcribe clip.mp4 -o out/                    # speech-to-text only, no API calls
+subpipe run clip.mp4 -o out/ --provider anthropic      # full pipeline
+subpipe run clip.mp4 -o out/ --source-srt out/source.en.srt   # reuse a transcript
+```
+
+Outputs in `out/`:
+
+| File | Content |
+|---|---|
+| `output.ar.srt` | Arabic subtitles |
+| `source.en.srt` | Source transcript |
+| `review_report.md` / `.csv` | Every subtitle with flags, riskiest first |
+| `run_log.json` | Settings, timings, real-time factor, tokens, cost, flag counts |
+
+Options: `--glossary glossary.csv`, `--no-align`, `--no-rlm`, `--local`, `--char-budget`.
+
+Check the draft by eye with a burned-in preview (FFmpeg with libass renders Arabic
+right to left with joined letters):
+
+```bash
+subpipe preview clip.mp4 out/output.ar.srt -o out/preview.mp4 --start 0 --duration 60
+```
 
 ## Docker
 
