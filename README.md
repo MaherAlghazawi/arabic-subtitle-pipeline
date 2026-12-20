@@ -172,7 +172,18 @@ alignment on. Glossary: `glossary.example.csv`.
 | Run | Translation model | Alignment | Media (s) | ASR WER | Arabic WER | BLEU | chrF | Rule compliance % | Real-time factor | Cost / media min (USD) |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Opus 5.5 | claude-opus-5-5 | whisperx (0 of 53 segments fell back) | 180 | n/a | 0.1652 | 66.66 | 79.29 | 78.3 | 0.667 | 0.0305 |
+| Opus 5.5, char budget (0.7.0) | claude-opus-5-5 | whisperx (0 of 53 segments fell back) | 180 | n/a | 0.2783 | 48.99 | 70.94 | 91.7 | 1.138 | 0.0311 |
 | Haiku 5.5 | claude-haiku-5-5 | whisperx (0 of 53 segments fell back) | 180 | n/a | 0.3597 | 43.55 | 68.77 | 72.1 | 0.656 | 0.0008 |
+
+**Per-line character budget (0.7.0).** Since 0.7.0 the prompt gives every line the most
+characters a viewer can read in its time on screen. On the same clip and transcript (the
+`source.en.srt` was byte-identical), one Opus run raised rule compliance from 78.3% to
+91.7%: reading-speed violations fell from 12 to 4 of 60 subtitles and the Arabic text got
+10% shorter. BLEU fell from 66.66 to 48.99 and chrF from 79.29 to 70.94. Part of that is
+expected, because a shorter line shares fewer words with a full-length reference, but some
+shortening lost meaning (for example "one-hot encoding" lost the word for "hot"). The
+real-time factor differs because speech recognition ran slower on the PC that day;
+translation took 29.8 s in both runs. One run each, so run-to-run variation is not measured.
 
 **Read these with care:**
 
