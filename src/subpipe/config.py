@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     # Privacy mode: no network except a local Ollama server
     local: bool = False
 
+    # Give each line a character budget from its duration in the translation prompt.
+    # Off by default: in one measured run it raised rule compliance but cost meaning.
+    char_budget: bool = False
+
     # Confidence thresholds for the review report
     min_avg_logprob: float = -0.8
     max_no_speech_prob: float = 0.5

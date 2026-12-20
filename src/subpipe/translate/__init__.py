@@ -26,6 +26,7 @@ def make_translator(settings: Settings, provider: Provider | None = None) -> Tra
         glossary=Glossary.load(settings.glossary) if settings.glossary else None,
         max_chars=settings.max_lines * settings.max_chars_per_line,
         max_cps=settings.max_cps,
+        char_budget=settings.char_budget,
     )
     if provider == "anthropic":
         from subpipe.translate.anthropic_backend import AnthropicTranslator

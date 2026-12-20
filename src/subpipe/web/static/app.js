@@ -278,6 +278,7 @@ async function submit(e) {
   data.append("whisper_model", $("whisper_model").value);
   data.append("align", $("align").checked ? "true" : "false");
   data.append("local", $("local").checked ? "true" : "false");
+  data.append("char_budget", $("char_budget").checked ? "true" : "false");
   const glossary = $("glossary").files[0];
   if (glossary) data.append("glossary", glossary);
 

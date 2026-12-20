@@ -1,6 +1,6 @@
 [project]
 name = "subpipe"
-version = "0.7.0"
+version = "0.7.1"
 description = "English-to-Arabic subtitle draft pipeline: speech-to-text, context-aware LLM translation and a translator review report."
 readme = "README.md"
 license = { text = "MIT" }

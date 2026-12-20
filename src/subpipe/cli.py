@@ -52,6 +52,13 @@ def run(
     ] = False,
     align: Annotated[bool, typer.Option("--align/--no-align", help="WhisperX alignment")] = True,
     rlm: Annotated[bool, typer.Option("--rlm/--no-rlm", help="Insert right-to-left marks")] = True,
+    char_budget: Annotated[
+        bool,
+        typer.Option(
+            "--char-budget",
+            help="Ask for each line to fit its reading-speed budget (shorter, may lose meaning)",
+        ),
+    ] = False,
     source_srt: Annotated[
         Path | None, typer.Option(help="Skip speech-to-text and translate this .srt instead")
     ] = None,
@@ -67,6 +74,7 @@ def run(
         local=local or None,
         align=align,
         insert_rlm=rlm,
+        char_budget=char_budget or None,
     )
     chosen = "ollama" if settings.local else (provider or settings.provider)
     if model:

@@ -238,6 +238,7 @@ def create_app(work_root: Path | None = None) -> FastAPI:
         whisper_model: Annotated[str, Form()] = "small",
         align: Annotated[bool, Form()] = True,
         local: Annotated[bool, Form()] = False,
+        char_budget: Annotated[bool, Form()] = False,
         glossary: Annotated[UploadFile | None, File()] = None,
     ) -> dict:
         suffix = Path(video.filename or "").suffix.lower()
@@ -265,7 +266,11 @@ def create_app(work_root: Path | None = None) -> FastAPI:
             with glossary_path.open("wb") as f:
                 shutil.copyfileobj(glossary.file, f)
         settings = Settings(
-            whisper_model=whisper_model, glossary=glossary_path, align=align, local=local
+            whisper_model=whisper_model,
+            glossary=glossary_path,
+            align=align,
+            local=local,
+            char_budget=char_budget,
         )
         if model.strip():
             settings = settings.model_copy(update={f"{chosen}_model": model.strip()})

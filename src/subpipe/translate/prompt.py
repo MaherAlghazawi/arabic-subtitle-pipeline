@@ -19,17 +19,26 @@ translate them and do not include them in the output.
 term appears. A target equal to the source means keep it unchanged.
 - Keep names, pronouns, gender agreement and tone consistent with the context.
 - Subtitles are read quickly: write natural, concise language, not a word-for-word \
-rendering. Each line under "translate" has "max_chars", the most characters a viewer can \
-read in the time that line is on screen. Stay within it: shorten, drop filler and repeated \
-words, and keep the meaning. Never exceed {max_chars} characters.
+rendering. {length_rule}
 - Set "uncertain" to true when a line has an idiom, wordplay, slang, a cultural reference, \
 an unclear technical term, or an ambiguous speaker or referent, and give a short reason in \
 "note", written in {target} for the reviewer.
 - Return only JSON matching the required schema."""
 
 
-def system_prompt(source_lang: str, target_lang: str, max_chars: int = 84) -> str:
-    return SYSTEM_TEMPLATE.format(source=source_lang, target=target_lang, max_chars=max_chars)
+LENGTH_AIM = "Aim for no more than {max_chars} characters per line item where the meaning allows."
+LENGTH_BUDGET = (
+    'Each line under "translate" has "max_chars", the most characters a viewer can read in '
+    "the time that line is on screen. Stay within it: shorten, drop filler and repeated words, "
+    "and keep the meaning. Never exceed {max_chars} characters."
+)
+
+
+def system_prompt(
+    source_lang: str, target_lang: str, max_chars: int = 84, *, char_budget: bool = False
+) -> str:
+    rule = (LENGTH_BUDGET if char_budget else LENGTH_AIM).format(max_chars=max_chars)
+    return SYSTEM_TEMPLATE.format(source=source_lang, target=target_lang, length_rule=rule)
 
 
 def char_budget(segment: Segment, max_cps: float, max_chars: int) -> int:
@@ -47,6 +56,7 @@ def user_prompt(
     *,
     max_cps: float = 17.0,
     max_chars: int = 84,
+    char_budget_on: bool = False,
 ) -> str:
     payload: dict = {}
     if glossary:
@@ -55,8 +65,12 @@ def user_prompt(
             for e in glossary
         ]
     payload["context_before"] = [{"id": s.id, "text": s.text} for s in before]
-    payload["translate"] = [
-        {"id": s.id, "text": s.text, "max_chars": char_budget(s, max_cps, max_chars)} for s in batch
-    ]
+    if char_budget_on:
+        payload["translate"] = [
+            {"id": s.id, "text": s.text, "max_chars": char_budget(s, max_cps, max_chars)}
+            for s in batch
+        ]
+    else:
+        payload["translate"] = [{"id": s.id, "text": s.text} for s in batch]
     payload["context_after"] = [{"id": s.id, "text": s.text} for s in after]
     return json.dumps(payload, ensure_ascii=False, indent=1)

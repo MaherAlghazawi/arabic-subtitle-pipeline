@@ -95,6 +95,10 @@ def test_prompt_gives_each_line_a_character_budget():
     assert char_budget(short, 17.0, 84) == 17
     assert char_budget(long, 17.0, 84) == 84
     assert char_budget(Segment(id=3, start=0, end=0.1, text="x"), 17.0, 84) == 8
-    items = json.loads(user_prompt([short, long], [], [], max_cps=17.0, max_chars=84))["translate"]
-    assert [i["max_chars"] for i in items] == [17, 84]
+    on = user_prompt([short, long], [], [], max_cps=17.0, max_chars=84, char_budget_on=True)
+    assert [i["max_chars"] for i in json.loads(on)["translate"]] == [17, 84]
+    off = json.loads(user_prompt([short, long], [], []))["translate"]
+    assert all("max_chars" not in i for i in off)
+    assert "max_chars" in system_prompt("English", "Arabic", char_budget=True)
+    assert "max_chars" not in system_prompt("English", "Arabic")
     assert "written in Modern Standard Arabic" in system_prompt("English", "Modern Standard Arabic")

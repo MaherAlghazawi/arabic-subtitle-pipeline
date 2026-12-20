@@ -64,6 +64,7 @@ class Translator(ABC):
         glossary: Glossary | None = None,
         max_chars: int = 84,
         max_cps: float = 17.0,
+        char_budget: bool = False,
     ) -> None:
         if not model:
             raise TranslationError(f"No model configured for provider '{self.provider}'.")
@@ -78,6 +79,7 @@ class Translator(ABC):
         self.glossary = glossary or Glossary()
         self.max_chars = max_chars
         self.max_cps = max_cps
+        self.char_budget = char_budget
         self.stats = TranslationStats()
 
     @abstractmethod
@@ -85,7 +87,9 @@ class Translator(ABC):
         """Send one request and return the parsed batch plus token usage."""
 
     def translate(self, segments: list[Segment]) -> list[TranslatedSegment]:
-        system = system_prompt(self.source_lang, self.target_lang, self.max_chars)
+        system = system_prompt(
+            self.source_lang, self.target_lang, self.max_chars, char_budget=self.char_budget
+        )
         out: list[TranslatedSegment] = []
         for start in range(0, len(segments), self.batch_size):
             batch = segments[start : start + self.batch_size]
@@ -114,7 +118,13 @@ class Translator(ABC):
     ) -> TranslationBatch:
         terms = self.glossary.matching([s.text for s in [*before, *batch, *after]])
         user = user_prompt(
-            batch, before, after, terms, max_cps=self.max_cps, max_chars=self.max_chars
+            batch,
+            before,
+            after,
+            terms,
+            max_cps=self.max_cps,
+            max_chars=self.max_chars,
+            char_budget_on=self.char_budget,
         )
         key = TranslationCache.key(self.provider, self.model, system, user)
         if self.cache is not None:
