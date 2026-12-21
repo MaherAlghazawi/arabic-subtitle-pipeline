@@ -23,6 +23,10 @@ rendering. {length_rule}
 - Set "uncertain" to true when a line has an idiom, wordplay, slang, a cultural reference, \
 an unclear technical term, or an ambiguous speaker or referent, and give a short reason in \
 "note", written in {target} for the reviewer.
+- A line with "starts_mid_sentence" continues a sentence that began before the clip, so \
+its beginning is missing: translate the words that are there as a fragment, start it with \
+"…", and do not invent the missing part. A line with "ends_mid_sentence" stops before its \
+sentence ends: translate it as a fragment and end it with "…".
 - Return only JSON matching the required schema."""
 
 
@@ -65,12 +69,16 @@ def user_prompt(
             for e in glossary
         ]
     payload["context_before"] = [{"id": s.id, "text": s.text} for s in before]
-    if char_budget_on:
-        payload["translate"] = [
-            {"id": s.id, "text": s.text, "max_chars": char_budget(s, max_cps, max_chars)}
-            for s in batch
-        ]
-    else:
-        payload["translate"] = [{"id": s.id, "text": s.text} for s in batch]
+    items = []
+    for s in batch:
+        item: dict = {"id": s.id, "text": s.text}
+        if char_budget_on:
+            item["max_chars"] = char_budget(s, max_cps, max_chars)
+        if s.starts_mid_sentence:
+            item["starts_mid_sentence"] = True
+        if s.ends_mid_sentence:
+            item["ends_mid_sentence"] = True
+        items.append(item)
+    payload["translate"] = items
     payload["context_after"] = [{"id": s.id, "text": s.text} for s in after]
     return json.dumps(payload, ensure_ascii=False, indent=1)

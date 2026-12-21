@@ -118,134 +118,322 @@ WEAK_ENDINGS = {
 }
 
 
+# ---------------------------------------------------------------- phrase boundaries
+
+# Words a new subtitle unit can start with when a sentence has to be divided:
+# the clause they open reads on its own.
+CLAUSE_OPENERS = {
+    "and",
+    "but",
+    "or",
+    "so",
+    "because",
+    "which",
+    "who",
+    "where",
+    "when",
+    "while",
+    "until",
+    "unless",
+    "although",
+    "though",
+    "since",
+    "whereas",
+    "then",
+}
+
+LONG_PAUSE = 1.5  # seconds of silence that end a unit even inside a sentence
+PAUSE = 0.7  # a shorter pause ends a unit only where the sentence cannot be kept whole
+
+_WORD_CHARS = re.compile(r"[^\w$%]+")
+
+
+def _bare(token: str) -> str:
+    return _WORD_CHARS.sub("", token).lower()
+
+
+def _ends_sentence(token: str) -> bool:
+    return bool(SENTENCE_END.search(token))
+
+
+def _parallel_size(tokens: list[str], k: int) -> int:
+    """Words in each half when the punctuation after ``tokens[k]`` sits inside a short
+    parallel expression that reads as one unit ("garbage in, garbage out", "no pain,
+    no gain", "easy come, easy go", "out of sight, out of mind"); 0 otherwise.
+
+    The test is structural, so it needs no idiom list: the halves are one to three
+    words each, both start with the same word, and the second half closes the clause.
+    """
+    if not 0 <= k < len(tokens) - 1 or not CLAUSE_END.search(tokens[k]):
+        return 0
+    for n in (1, 2, 3):
+        left = tokens[k - n + 1 : k + 1] if k - n + 1 >= 0 else []
+        right = tokens[k + 1 : k + 1 + n]
+        if len(left) < n or len(right) < n:
+            continue
+        if not _bare(left[0]) or _bare(left[0]) != _bare(right[0]):
+            continue
+        # the right half must close the clause, not run on as a list
+        closes = SENTENCE_END.search(right[-1]) or CLAUSE_END.search(right[-1])
+        if closes or k + 1 + n >= len(tokens):
+            return n
+    return 0
+
+
+def protected_comma(tokens: list[str], k: int) -> bool:
+    """True when the punctuation after ``tokens[k]`` is inside a parallel expression."""
+    return _parallel_size(tokens, k) > 0
+
+
+def inside_expression(tokens: list[str], i: int) -> bool:
+    """True when a break before ``tokens[i]`` would divide a parallel expression."""
+    for c in range(max(0, i - 3), min(len(tokens), i + 3)):
+        n = _parallel_size(tokens, c)
+        if n and c - n + 1 < i <= c + n:
+            return True
+    return False
+
+
+def boundary_kind(tokens: list[str], k: int) -> int:
+    """How good a place the end of ``tokens[k]`` is to end a unit or a line:
+    2 = sentence end, 1 = clause end, 0 = neither (or inside a parallel expression)."""
+    token = tokens[k]
+    if SENTENCE_END.search(token):
+        return 2
+    if CLAUSE_END.search(token) and not protected_comma(tokens, k):
+        return 1
+    return 0
+
+
 # ---------------------------------------------------------------- re-segmentation
 
 
-def resegment(segments: list[Segment], rules: SegmentationRules) -> list[Segment]:
-    """Regroup word-timed ASR output into subtitle-sized source units that end at
-    sentence or clause boundaries, so a translation never has to finish a
-    sentence that started in the previous subtitle.
+def _punctuated(tokens: list[str]) -> bool:
+    return any(SENTENCE_END.search(t) or CLAUSE_END.search(t) for t in tokens)
 
-    Segments without word timings are passed through unchanged.
+
+def _estimate_words(seg: Segment) -> list[Word]:
+    """Word times for a segment that has none (for example a transcript read from an
+    .srt file), shared out by character count. Only used to choose unit boundaries."""
+    tokens = seg.text.split()
+    if not tokens:
+        return []
+    total = sum(len(t) + 1 for t in tokens)
+    span = max(seg.end - seg.start, 0.0)
+    out, t = [], seg.start
+    for tok in tokens:
+        d = span * (len(tok) + 1) / total
+        out.append(Word(text=tok, start=t, end=t + d))
+        t += d
+    out[-1] = out[-1].model_copy(update={"end": seg.end})
+    return out
+
+
+def resegment(segments: list[Segment], rules: SegmentationRules) -> list[Segment]:
+    """Regroup source segments into subtitle-sized units that end at sentence or
+    clause boundaries, so a translation never has to finish a sentence that started
+    in the previous subtitle.
+
+    Segments with word timings use them. Segments without (a transcript read from an
+    .srt file) get word times shared out by character count; a unit whose start or
+    end falls inside such a segment is marked ``timing_estimated``. A transcript with
+    no punctuation and no word timings is returned unchanged.
     """
-    words: list[tuple[Word, Segment]] = []
+    words: list[tuple[Word, Segment, bool]] = []  # (word, source segment, estimated)
     passthrough: list[Segment] = []
     for seg in segments:
         if seg.words:
-            words.extend((w, seg) for w in seg.words)
+            words.extend((w, seg, False) for w in seg.words)
+        elif seg.text.strip():
+            words.extend((w, seg, True) for w in _estimate_words(seg))
         else:
             passthrough.append(seg)
     if not words:
         return segments
 
-    groups: list[list[tuple[Word, Segment]]] = []
-    current: list[tuple[Word, Segment]] = []
+    tokens = [w.text.strip() for w, _, _ in words]
+    if all(est for _, _, est in words) and not _punctuated(tokens):
+        # An unpunctuated transcript without word timings (such as automatic
+        # captions) gives nothing better to regroup by, so its own cues are kept.
+        return segments
+    groups: list[tuple[int, int]] = []  # [start, end) word index ranges
+    g0 = 0
 
-    def text_of(items: list[tuple[Word, Segment]]) -> str:
-        return " ".join(w.text.strip() for w, _ in items)
+    def length(a: int, b: int) -> int:
+        return len(" ".join(tokens[a:b]))
 
-    for i, item in enumerate(words):
-        current.append(item)
-        word, _ = item
-        nxt = words[i + 1][0] if i + 1 < len(words) else None
-        duration = word.end - current[0][0].start
-        length = len(text_of(current))
-        pause = (nxt.start - word.end) if nxt else 0.0
-        token = word.text.strip()
-
-        if nxt is None:
+    i = 0
+    while i < len(words):
+        word = words[i][0]
+        if i + 1 == len(words):
             break
+        nxt = words[i + 1][0]
+        start = words[g0][0].start
+        duration = word.end - start
+        size = length(g0, i + 1)
+        pause = nxt.start - word.end
+        kind = boundary_kind(tokens, i)
         long_enough = duration >= rules.min_duration
-        natural_end = (SENTENCE_END.search(token) or pause >= 0.7) and long_enough
-        clause_end = (
-            CLAUSE_END.search(token)
-            and (length >= rules.max_chars * 0.6 or duration >= rules.max_duration * 0.6)
-            and not _rest_of_sentence_fits(words, i, current, rules)
+        whole = _rest_of_sentence_fits(words, tokens, g0, i, rules)
+
+        clause_cut = kind == 1 and not whole
+        clause_cut = clause_cut and (
+            size >= rules.max_chars * 0.6 or duration >= rules.max_duration * 0.6
         )
-        if natural_end or clause_end:
-            cut = True
-        else:
-            next_len = length + 1 + len(nxt.text.strip())
-            next_duration = nxt.end - current[0][0].start
-            cut = next_len > rules.max_chars or next_duration > rules.max_duration
-            if cut:
-                current = _backtrack_to_clause(current, groups)
-                continue
+        pause_cut = pause >= LONG_PAUSE or (
+            pause >= PAUSE and not whole and not inside_expression(tokens, i + 1)
+        )
+        cut = (long_enough and (kind == 2 or pause_cut)) or clause_cut
         if cut:
-            groups.append(current)
-            current = []
-    if current:
-        groups.append(current)
+            groups.append((g0, i + 1))
+            g0 = i + 1
+            i += 1
+            continue
+        next_size = size + 1 + len(tokens[i + 1])
+        next_duration = nxt.end - start
+        if next_size > rules.max_chars or next_duration > rules.max_duration:
+            k = _best_cut(words, tokens, g0, i + 1, rules)
+            groups.append((g0, k))
+            g0 = k
+        i += 1
+    if g0 < len(words):
+        groups.append((g0, len(words)))
 
     out: list[Segment] = []
-    for group in groups:
-        sources = {id(s): s for _, s in group}.values()
+    for a, b in groups:
+        group = words[a:b]
+        sources = {id(s): s for _, s, _ in group}.values()
         logprobs = [s.avg_logprob for s in sources if s.avg_logprob is not None]
         nospeech = [s.no_speech_prob for s in sources if s.no_speech_prob is not None]
+        first_w, first_seg, first_est = group[0]
+        last_w, last_seg, last_est = group[-1]
+        starts_inside = first_est and (a > 0 and words[a - 1][1] is first_seg)
+        ends_inside = last_est and (b < len(words) and words[b][1] is last_seg)
         out.append(
             Segment(
                 id=0,
-                start=group[0][0].start,
-                end=group[-1][0].end,
-                text=text_of(group),
+                start=first_w.start,
+                end=last_w.end,
+                text=" ".join(tokens[a:b]),
                 avg_logprob=min(logprobs) if logprobs else None,
                 no_speech_prob=max(nospeech) if nospeech else None,
-                words=[w for w, _ in group],
+                words=[w for w, _, est in group if not est],
                 alignment_fallback=any(s.alignment_fallback for s in sources),
+                timing_estimated=bool(starts_inside or ends_inside),
             )
         )
     merged = sorted(out + passthrough, key=lambda s: s.start)
-    for i, seg in enumerate(merged, start=1):
-        seg.id = i
+    for n, seg in enumerate(merged, start=1):
+        seg.id = n
     return merged
 
 
-def _rest_of_sentence_fits(words, i, current, rules: SegmentationRules) -> bool:
-    """True when the words up to the next sentence end still fit in this unit, so a
-    short clause such as "garbage in, garbage out." is not split at its comma."""
-    start = current[0][0].start
-    length = len(" ".join(w.text.strip() for w, _ in current))
-    for word, _ in words[i + 1 :]:
-        length += 1 + len(word.text.strip())
-        if length > rules.max_chars or word.end - start > rules.max_duration:
+def _rest_of_sentence_fits(words, tokens, g0: int, i: int, rules: SegmentationRules) -> bool:
+    """True when the words up to the next sentence end still fit in the unit that
+    starts at ``g0``, so a clause such as "garbage in, garbage out." stays whole."""
+    if _ends_sentence(tokens[i]):
+        return True
+    start = words[g0][0].start
+    size = len(" ".join(tokens[g0 : i + 1]))
+    for j in range(i + 1, len(words)):
+        size += 1 + len(tokens[j])
+        if size > rules.max_chars or words[j][0].end - start > rules.max_duration:
             return False
-        if SENTENCE_END.search(word.text.strip()):
+        if _ends_sentence(tokens[j]):
             return True
     return False
 
 
-def _backtrack_to_clause(current, groups):
-    """Close the group at the last clause boundary or weak-word-safe point; return
-    the words that start the next group."""
-    for k in range(len(current) - 1, 0, -1):
-        token = current[k - 1][0].text.strip()
-        if CLAUSE_END.search(token) or SENTENCE_END.search(token):
-            groups.append(current[:k])
-            return current[k:]
-    for k in range(len(current) - 1, 0, -1):
-        token = current[k - 1][0].text.strip().lower()
-        if token not in WEAK_ENDINGS:
-            groups.append(current[:k])
-            return current[k:]
-    groups.append(current)
-    return []
+def _best_cut(words, tokens, g0: int, end: int, rules: SegmentationRules) -> int:
+    """The unit starting at ``g0`` cannot take word ``end``: choose where it ends.
+
+    Sentence ends beat clause ends, which beat a break before a conjunction; a line
+    never ends on a weak word such as "the" or "of"; and a piece too short to read
+    (under the minimum duration) is avoided when a nearly-as-good cut exists.
+    Returns the index of the first word of the next unit.
+    """
+    best_k, best_score = end, float("-inf")
+    span = end - g0
+    for k in range(g0 + 1, end + 1):
+        last = k - 1
+        kind = boundary_kind(tokens, last)
+        score = {2: 40.0, 1: 25.0, 0: 0.0}[kind]
+        if kind == 0 and k < len(tokens) and _bare(tokens[k]) in CLAUSE_OPENERS:
+            score += 10
+        if kind == 0 and _bare(tokens[last]) in WEAK_ENDINGS:
+            score -= 30
+        if k < len(tokens) and inside_expression(tokens, k):
+            score -= 30
+        if words[last][0].end - words[g0][0].start < rules.min_duration:
+            score -= 40
+        if kind < 2 and _rest_is_one_unit(words, tokens, k, rules):
+            score += 15  # what is left of the sentence fits in the next unit
+        if k < len(words) and words[k][1] is not words[last][1]:
+            score += 5  # a segment boundary from speech recognition or the .srt
+        score += 10 * (k - g0) / span  # prefer fuller units among equals
+        if score > best_score:
+            best_k, best_score = k, score
+    return best_k
+
+
+def _rest_is_one_unit(words, tokens, k: int, rules: SegmentationRules) -> bool:
+    """True when the words from ``k`` to the end of their sentence make one readable
+    unit: within the size and duration limits and not shorter than the minimum."""
+    if k >= len(words):
+        return False
+    start = words[k][0].start
+    size = -1
+    for j in range(k, len(words)):
+        size += 1 + len(tokens[j])
+        duration = words[j][0].end - start
+        if size > rules.max_chars or duration > rules.max_duration:
+            return False
+        if _ends_sentence(tokens[j]):
+            return duration >= rules.min_duration
+    return False
+
+
+def mark_clip_edges(segments: list[Segment]) -> list[Segment]:
+    """Mark a first unit that starts mid-sentence and a last unit that stops before
+    its sentence ends, which happens when a clip is cut out of a longer video.
+
+    A first unit starts mid-sentence when its first letter is lower case (speech
+    recognition capitalises sentence starts) or it opens with an ellipsis. A last
+    unit is unfinished when it has no sentence-final punctuation.
+    """
+    speech = [s for s in segments if s.text.strip()]
+    if not speech or not _punctuated([t for s in speech for t in s.text.split()]):
+        return segments  # without punctuation there is no telling where sentences are
+    first, last = speech[0], speech[-1]
+    text = first.text.strip()
+    letter = next((c for c in text if c.isalpha()), "")
+    if text.startswith(("...", "…")) or (letter and letter.islower()):
+        first.starts_mid_sentence = True
+    if not _ends_sentence(last.text.strip().split()[-1]):
+        last.ends_mid_sentence = True
+    return segments
 
 
 # ---------------------------------------------------------------- line breaking
 
 
-def _break_score(left: str, right: str, rules: SegmentationRules) -> float:
+def _break_score(words: list[str], i: int, rules: SegmentationRules) -> float:
+    """Score a line break before ``words[i]``."""
+    left, right = " ".join(words[:i]), " ".join(words[i:])
     ll, rl = visible_length(left), visible_length(right)
     if ll > rules.max_chars_per_line or rl > rules.max_chars_per_line:
         return float("-inf")
     score = 0.0
-    last = left.split()[-1]
-    if SENTENCE_END.search(last):
+    last = words[i - 1]
+    kind = boundary_kind(words, i - 1)
+    if kind == 2:
         score += 30
-    elif CLAUSE_END.search(last):
+    elif kind == 1:
         score += 20
     elif last.lower() in WEAK_ENDINGS:
         score -= 25
+    if inside_expression(words, i):
+        score -= 25  # inside "garbage in, garbage out"
     first = right.split()[0]
     if first.lower() in WEAK_ENDINGS or _starts_with_particle(first):
         score += 8  # break before a preposition or conjunction, not inside a phrase
@@ -278,7 +466,7 @@ def break_lines(text: str, rules: SegmentationRules) -> list[str]:
     fallback: tuple[int, list[str]] | None = None
     for i in range(1, len(words)):
         left, right = " ".join(words[:i]), " ".join(words[i:])
-        score = _break_score(left, right, rules)
+        score = _break_score(words, i, rules)
         if score != float("-inf") and (best is None or score > best[0]):
             best = (score, [left, right])
         worst = max(visible_length(left), visible_length(right))
@@ -316,11 +504,14 @@ def split_text(text: str, rules: SegmentationRules, duration: float) -> list[str
         left = " ".join(words[:i])
         last = words[i - 1]
         score = -abs(visible_length(left) - total / 2) * 0.3
-        if SENTENCE_END.search(last):
+        kind = boundary_kind(words, i - 1)
+        if kind == 2:
             score += 40
-        elif CLAUSE_END.search(last):
+        elif kind == 1:
             score += 25
         elif last.lower() in WEAK_ENDINGS:
+            score -= 30
+        if inside_expression(words, i):
             score -= 30
         if score > best_score:
             best_i, best_score = i, score
@@ -341,6 +532,7 @@ def build_subtitles(
     for item in items:
         seg = item.segment
         text = arabic_punctuation(item.translation) if arabic_target else item.translation
+        text = mark_partial(text, seg)
         duration = max(seg.end - seg.start, 0.0)
         chunks = split_text(text, rules, duration)
         total = sum(visible_length(c) for c in chunks) or 1
@@ -349,8 +541,12 @@ def build_subtitles(
             share = visible_length(chunk) / total
             end = seg.end if k == len(chunks) - 1 else t + duration * share
             flags: list[Flag] = []
-            if len(chunks) > 1:
+            if len(chunks) > 1 or seg.timing_estimated:
                 flags.append(Flag.TIMING_ESTIMATED)
+            if (seg.starts_mid_sentence and k == 0) or (
+                seg.ends_mid_sentence and k == len(chunks) - 1
+            ):
+                flags.append(Flag.PARTIAL_SENTENCE)
             subs.append(
                 Subtitle(
                     index=0,
@@ -370,6 +566,23 @@ def build_subtitles(
         if rules.insert_rlm and arabic_target:
             sub.lines = [add_rlm(line) for line in sub.lines]
     return subs
+
+
+ELLIPSIS = "…"
+
+
+def mark_partial(text: str, seg: Segment) -> str:
+    """Show that a translation is part of a sentence cut by the clip's edge: a
+    leading ellipsis when the sentence began before the clip, a trailing one when
+    the clip ends before it does. Added only if the translator left it out."""
+    text = text.strip()
+    if not text:
+        return text
+    if seg.starts_mid_sentence and not text.startswith((ELLIPSIS, "...")):
+        text = ELLIPSIS + text
+    if seg.ends_mid_sentence and not text.endswith((ELLIPSIS, "...")):
+        text = re.sub(r"[،,؛;:]+$", "", text) + ELLIPSIS
+    return text
 
 
 def _fix_timing(subs: list[Subtitle], rules: SegmentationRules) -> None:

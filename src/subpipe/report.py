@@ -15,6 +15,7 @@ RISK_WEIGHTS: dict[Flag, int] = {
     Flag.GLOSSARY_MISS: 3,
     Flag.ALIGNMENT_FALLBACK: 1,
     Flag.TIMING_ESTIMATED: 1,
+    Flag.PARTIAL_SENTENCE: 1,
     Flag.READING_SPEED: 2,
     Flag.LINE_TOO_LONG: 2,
     Flag.TOO_MANY_LINES: 2,
