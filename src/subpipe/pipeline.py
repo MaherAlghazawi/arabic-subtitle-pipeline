@@ -21,7 +21,7 @@ from subpipe.audio import extract_audio, probe_duration
 from subpipe.config import Provider, Settings
 from subpipe.glossary import Glossary
 from subpipe.models import Flag, Segment, Subtitle, TranslatedSegment
-from subpipe.segment import build_subtitles, resegment
+from subpipe.segment import build_subtitles, mark_clip_edges, resegment
 from subpipe.srt_io import read_srt, write_source_srt, write_subtitles
 from subpipe.transcribe import transcribe
 from subpipe.translate import make_translator
@@ -188,7 +188,7 @@ def _run(video, out_dir, settings, provider, source_srt, on_stage=_noop) -> RunR
         raise RuntimeError("No speech was detected, so there is nothing to translate.")
 
     asr_segments = len(segments)
-    segments = resegment(segments, rules)
+    segments = mark_clip_edges(resegment(segments, rules))
 
     glossary = Glossary.load(settings.glossary) if settings.glossary else None
     translator = make_translator(settings, provider)

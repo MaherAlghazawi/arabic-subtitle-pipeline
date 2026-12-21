@@ -102,3 +102,19 @@ def test_prompt_gives_each_line_a_character_budget():
     assert "max_chars" in system_prompt("English", "Arabic", char_budget=True)
     assert "max_chars" not in system_prompt("English", "Arabic")
     assert "written in Modern Standard Arabic" in system_prompt("English", "Modern Standard Arabic")
+
+
+def test_prompt_marks_lines_cut_by_the_clip_edge():
+    import json
+
+    from subpipe.models import Segment
+    from subpipe.translate.prompt import system_prompt, user_prompt
+
+    first = Segment(id=1, start=0, end=2, text="that learns from data instead.")
+    first.starts_mid_sentence = True
+    last = Segment(id=2, start=2, end=4, text="And the distance to")
+    last.ends_mid_sentence = True
+    items = json.loads(user_prompt([first, last], [], []))["translate"]
+    assert items[0] == {"id": 1, "text": first.text, "starts_mid_sentence": True}
+    assert items[1] == {"id": 2, "text": last.text, "ends_mid_sentence": True}
+    assert "starts_mid_sentence" in system_prompt("English", "Arabic")

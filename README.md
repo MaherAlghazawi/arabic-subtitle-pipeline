@@ -59,6 +59,52 @@ video → FFmpeg (mono 16 kHz) → faster-whisper (VAD, word timestamps, confide
       → output.ar.srt + review_report.md / .csv (riskiest lines first)
 ```
 
+### Where subtitles are split
+
+Before translation the transcript is regrouped into units that a subtitle can show
+whole, so the model never has to translate half a sentence:
+
+- A unit ends at a sentence end once it is at least 1 second long. A clause end
+  (comma, semicolon, colon) ends it only when the rest of the sentence would not fit in
+  the same unit (84 characters, 7 seconds).
+- A pause of 0.7 s or more ends a unit only when the sentence cannot be kept whole; a
+  pause of 1.5 s or more always does.
+- Short parallel expressions are never divided, by a unit or a line break: "garbage in,
+  garbage out", "no pain, no gain", "out of sight, out of mind". They are found by their
+  shape (two halves of one to three words that start with the same word), not from a
+  list.
+- When a sentence is too long for one unit, the cut goes at a sentence end, then a
+  clause end, then before a conjunction ("and", "because", "which", ...); never after a
+  word like "the" or "of", never where it would leave a piece shorter than 1 second,
+  and preferably where the rest of the sentence fits in the next unit.
+- A transcript read from an `.srt` file (`--source-srt`) is regrouped the same way, with
+  word times shared out by character count inside each cue. A unit whose start or end
+  falls inside a cue is flagged `timing_estimated`. An `.srt` with no punctuation at all
+  keeps its own cues.
+- A clip cut out of a longer video often starts or ends mid-sentence. The first unit is
+  marked when it starts with a lower-case letter or "…", the last when it has no
+  sentence-final punctuation. The model is told the line is a fragment (so it does not
+  invent the missing words), the subtitle gets a leading or trailing "…", and the review
+  report flags it `partial_sentence`.
+
+Measured on the 53-cue English transcript of the 3-minute test clip (see
+[Results](#results)), 0.7.1 against 0.8.0:
+
+| Input | Units carrying two sentences | Units under 1 s | Units ending with no punctuation | "garbage in, garbage out" divided |
+|---|---|---|---|---|
+| `.srt` transcript (`--source-srt`) | 8 → 4 | 10 → 0 | 11 → 3 | no → no |
+| Word timings | 4 → 4 | 2 → 0 | 1 → 3 | no → no |
+| Word timings, 0.8 s pause after "garbage in," | 5 → 4 | 2 → 0 | 1 → 3 | yes → no |
+
+0.7.1 did not regroup `.srt` transcripts at all, so the first row is the cues as they
+were. The word timings here are shared out by character count inside each cue, not
+real speech-recognition times. The four units still carrying two sentences are short
+pairs such as "And text? We'll get to text.", where the first sentence alone would be
+under 1 second. The three units ending without punctuation end before "and" or "until",
+or at a 1.3 s pause; 0.7.1 instead left two pieces under a second long ("For every
+house," and "Learning, or training,"). The translation scores under [Results](#results)
+were measured with 0.7.x and have not been re-run with this segmentation.
+
 ## Web UI
 
 A hand-built Arabic (right-to-left) workspace served by a small FastAPI app, with no UI
@@ -149,7 +195,8 @@ pipeline uses faster-whisper word timestamps.
 | `llm_uncertain` | The model marked an idiom, wordplay, slang or ambiguous reference |
 | `glossary_miss` | A glossary term appears in the source but its target is missing |
 | `alignment_fallback` | WhisperX could not align the segment; ASR timings used |
-| `timing_estimated` | A long translation was split; times shared by character count |
+| `timing_estimated` | A long translation was split, or a unit boundary fell inside an `.srt` cue; times shared by character count |
+| `partial_sentence` | The clip starts or ends in the middle of this sentence; the subtitle is marked with "…" |
 | `line_too_long`, `too_many_lines`, `reading_speed`, `too_short`, `too_long`, `gap_too_small` | Rule violations |
 
 ## Privacy mode

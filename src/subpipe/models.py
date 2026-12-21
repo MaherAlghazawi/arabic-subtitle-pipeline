@@ -25,6 +25,13 @@ class Segment(BaseModel):
     no_speech_prob: float | None = None
     words: list[Word] = Field(default_factory=list)
     alignment_fallback: bool = False
+    # Set by re-segmentation when a unit boundary fell inside a segment that had no
+    # word timings, so its times were shared out by character count.
+    timing_estimated: bool = False
+    # Set for the first unit when the clip starts in the middle of a sentence, and
+    # for the last unit when the clip ends before the sentence does.
+    starts_mid_sentence: bool = False
+    ends_mid_sentence: bool = False
 
     @property
     def min_word_probability(self) -> float | None:
@@ -53,6 +60,7 @@ class Flag(StrEnum):
     TOO_LONG = "too_long"
     GAP_TOO_SMALL = "gap_too_small"
     TIMING_ESTIMATED = "timing_estimated"
+    PARTIAL_SENTENCE = "partial_sentence"
 
 
 RULE_FLAGS = {
